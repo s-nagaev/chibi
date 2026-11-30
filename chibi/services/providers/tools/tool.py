@@ -196,9 +196,7 @@ class ChibiTool:
         try:
             response = await cls._get_tool_call_result(*args, **kwargs)
         except Exception as exc:
-            await tool_event_tracker.tool_finished(
-                thread_id, cls.name, False, str(exc), subagent_name=subagent_name
-            )
+            await tool_event_tracker.tool_finished(thread_id, cls.name, False, str(exc), subagent_name=subagent_name)
             raise
         await tool_event_tracker.tool_finished(
             thread_id, cls.name, response.status == "ok", _tool_event_preview(response), subagent_name=subagent_name
@@ -243,9 +241,7 @@ class ChibiTool:
         try:
             response = await coro
         except Exception as exc:
-            await tool_event_tracker.tool_finished(
-                thread_id, cls.name, False, str(exc), subagent_name=subagent_name
-            )
+            await tool_event_tracker.tool_finished(thread_id, cls.name, False, str(exc), subagent_name=subagent_name)
             raise
         ok = response.status == "ok"
         await tool_event_tracker.tool_finished(

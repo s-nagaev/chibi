@@ -11,7 +11,7 @@ from chibi.config import gpt_settings
 from chibi.schemas.app import ChatResponseSchema, ModelChangeSchema
 from chibi.services.events.subagent_events import subagent_tracker
 from chibi.services.providers.tools.exceptions import ToolException
-from chibi.services.providers.tools.tool import SUBAGENT_NAME_MAX_CHARS, ChibiTool
+from chibi.services.providers.tools.tool import ChibiTool
 from chibi.services.providers.tools.utils import (
     AdditionalOptions,
     get_models_available_to_user,
@@ -136,6 +136,14 @@ class DelegateTool(ChibiTool):
 
         if provider_and_model:
             available_models: list[ModelChangeSchema] = await get_models_available_to_user(user_id=user_id)
+            if not available_models:
+                # An empty list means every provider key is missing or invalid,
+                # so no session for the user could even exist in practice. The
+                # fix belongs to the user's configuration, not to the model.
+                raise ToolException(
+                    "No models are currently available for delegation. Ask the user to check "
+                    "that at least one provider API key is configured and valid."
+                )
             combos = ", ".join(f"{model.provider}/{model.name}" for model in available_models)
 
             raw = provider_and_model.strip()
@@ -164,9 +172,6 @@ class DelegateTool(ChibiTool):
         else:
             provider_name = caller_provider
             model_name = caller_model
-
-        if subagent_name is not None:
-            subagent_name = subagent_name.strip()[:SUBAGENT_NAME_MAX_CHARS] or None
 
         logger.log("DELEGATE", f"[{caller_model}] Delegating a task to {model_name}: {prompt}")
 

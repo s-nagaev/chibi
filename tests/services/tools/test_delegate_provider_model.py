@@ -176,3 +176,47 @@ class TestLegacyParamsRejected:
         answer = await delegate(prompt="do something")
 
         assert answer == "caller-provider/caller-model"
+
+
+class TestEmptyModelsList:
+    """The empty live-models list gets its own actionable error."""
+
+    @staticmethod
+    async def delegate_with_empty_models(**tool_args: Any) -> None:
+        """Run a delegation against an empty available-models list.
+
+        Args:
+            **tool_args: Tool arguments forwarded to ``DelegateTool.function``.
+        """
+        kwargs = delegate_kwargs()
+        kwargs.update(tool_args)
+        with patch(
+            "chibi.services.providers.tools.common.get_models_available_to_user",
+            return_value=[],
+        ):
+            await DelegateTool.function(**kwargs)
+
+    @pytest.mark.asyncio
+    async def test_empty_list_raises_without_combos(self) -> None:
+        """An empty available-models list points at the user's provider keys."""
+        with pytest.raises(ToolException) as excinfo:
+            await self.delegate_with_empty_models(prompt="do something", provider_and_model="Melious/glm-5.3-flash")
+
+        message = str(excinfo.value)
+        assert "No models" in message
+        assert "API key" in message
+        assert "Available combinations" not in message
+
+    @pytest.mark.asyncio
+    async def test_empty_list_rejection_mentions_the_user(self) -> None:
+        """The message directs the agent to ask the user to fix the keys."""
+        with pytest.raises(ToolException) as excinfo:
+            await self.delegate_with_empty_models(prompt="do something", provider_and_model="whatever/model")
+
+        assert "ask the user" in str(excinfo.value).lower()
+
+    @pytest.mark.asyncio
+    async def test_malformed_value_on_empty_list_reports_the_missing_models(self) -> None:
+        """Even a bad target value fails on the empty list, not on the format."""
+        with pytest.raises(ToolException, match="No models"):
+            await self.delegate_with_empty_models(prompt="do something", provider_and_model="no separator")

@@ -479,9 +479,42 @@ class TestBackgroundEmission:
                 await captured[0]
 
         frames = tool_events(output)
+        frames = tool_events(output)
         assert [frame["phase"] for frame in frames] == ["start", "end"]
         assert frames[1]["ok"] is False
         assert frames[1]["result_preview"] == "send failed"
+
+    @pytest.mark.asyncio
+    async def test_background_error_response_reports_not_ok(self) -> None:
+        """An error-status background response emits ok false without raising.
+
+        A tool function that fails internally is resolved by
+        ``_get_tool_call_result`` into an error-status response, which the
+        background path delivers through the interface and reports on the end
+        frame; no exception propagates to the task manager.
+        """
+        instance, output = runner()
+
+        await instance._handle_message(initialize({"tool_events": True}))
+        instance.begin_request(7, "r1")
+
+        captured: list[Any] = []
+        with (
+            patch(
+                "chibi.services.providers.tools.tool.task_manager.run_task",
+                side_effect=self.capture_coro(captured),
+            ),
+            patch("chibi.services.bot.handle_tool_response", new=AsyncMock(return_value=None)),
+        ):
+            await ErrorTool.tool(interface=running_tool_events(7), run_in_background=True)
+
+            response = await captured[0]
+
+        assert response.status == "error"
+        frames = tool_events(output)
+        assert [frame["phase"] for frame in frames] == ["start", "end"]
+        assert frames[1]["ok"] is False
+        assert frames[1]["result_preview"] == "boom"
 
     @pytest.mark.asyncio
     async def test_background_run_on_closed_interface_emits_nothing(self) -> None:
