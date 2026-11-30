@@ -8,14 +8,14 @@ capability, and every foreground tool call is forwarded to that sink. Without a
 sink (every non-IDE runner, and IDE sessions without the ``tool_events``
 capability) the calls are silent no-ops with zero wire traffic.
 
-A tool call only ever reaches the tracker when a request context exists: the
-dispatch path skips background runs and calls with neither an interface nor a
-``caller_thread_id`` before calling it, and the sink additionally resolves the
-owning request id from its active-request map, so a call with no live request
-emits nothing. Sub-agent-internal calls arrive with the parent session's
-``caller_thread_id`` (the provider layer injects it into every tool payload),
-so their frames correlate to the parent request that is still active on that
-thread.
+A tool call only ever reaches the tracker when it resolves to a session
+thread: the dispatch path skips calls with neither an interface nor a
+``caller_thread_id`` before calling it, and the sink additionally resolves
+the owning request id from its active-request map, falling back to the
+retained last-request slot once the parent request has settled. Sub-agent-
+internal calls arrive with the parent session's ``caller_thread_id`` (the
+provider layer injects it into every tool payload), so their frames
+correlate to the parent request even on post-settle continuation turns.
 """
 
 from __future__ import annotations

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from openai.types.chat import ChatCompletionToolParam
@@ -226,8 +226,8 @@ class TestActiveRequestMap:
         assert instance._subagent_requests == {}
 
     @pytest.mark.asyncio
-    async def test_end_request_clears_the_map_entry(self) -> None:
-        """end_request drops the map entry for the request that owns the thread."""
+    async def test_end_request_retains_the_request_for_post_settle_emission(self) -> None:
+        """end_request moves the finished request id into the retained slot."""
         instance, _output = runner()
 
         await instance._handle_message(initialize({"tool_events": True}))
@@ -235,6 +235,7 @@ class TestActiveRequestMap:
         instance.end_request(7, "r1")
 
         assert instance._active_requests == {}
+        assert instance._last_requests == {7: "r1"}
 
     @pytest.mark.asyncio
     async def test_end_request_keeps_a_newer_owners_entry(self) -> None:
@@ -247,6 +248,20 @@ class TestActiveRequestMap:
         instance.end_request(7, "r1")
 
         assert instance._active_requests == {7: "r2"}
+        assert instance._last_requests == {}
+
+    @pytest.mark.asyncio
+    async def test_end_request_of_the_last_request_overwrites_the_slot(self) -> None:
+        """A thread's retained slot always points at its latest finished request."""
+        instance, _output = runner()
+
+        await instance._handle_message(initialize({"tool_events": True}))
+        instance.begin_request(7, "r1")
+        instance.end_request(7, "r1")
+        instance.begin_request(7, "r2")
+        instance.end_request(7, "r2")
+
+        assert instance._last_requests == {7: "r2"}
 
 
 class TestForegroundEmission:
@@ -341,6 +356,149 @@ class TestForegroundEmission:
         assert len(end["result_preview"]) == TOOL_EVENT_RESULT_PREVIEW_MAX_CHARS
 
 
+class TestBackgroundEmission:
+    """Start/end frames around background tool runs.
+
+    A background run is the only mode a sub-agent delegation realistically
+    uses, so the frames it emits are what makes the delegation call visible
+    in the desktop UI at all. The start frame is written at dispatch time,
+    while the parent request is still active; the end frame is written by
+    the spawned task whenever it finishes, even if the parent request has
+    settled in the meantime (the retained last-request slot keeps the id
+    resolvable).
+    """
+
+    @staticmethod
+    def capture_coro(captured: list[Any]) -> Any:
+        """Build a ``run_task`` stand-in that collects the spawned coroutine.
+
+        Args:
+            captured: List the spawned coroutines are appended to.
+
+        Returns:
+            A synchronous ``run_task`` replacement.
+        """
+
+        def run_task(coro: Any, **kwargs: Any) -> None:
+            captured.append(coro)
+
+        return run_task
+
+    @pytest.mark.asyncio
+    async def test_background_run_emits_start_at_dispatch_and_end_on_completion(self) -> None:
+        """A background run emits one start frame and one end frame."""
+        instance, output = runner()
+
+        await instance._handle_message(initialize({"tool_events": True}))
+        instance.begin_request(7, "r1")
+
+        captured: list[Any] = []
+        with (
+            patch(
+                "chibi.services.providers.tools.tool.task_manager.run_task",
+                side_effect=self.capture_coro(captured),
+            ),
+            patch("chibi.services.bot.handle_tool_response", new=AsyncMock(return_value=None)),
+        ):
+            result = await EchoTool.tool(value="background", interface=running_tool_events(7), run_in_background=True)
+
+            assert result.status == "tool is running in background"
+            # The start frame is already on the wire before the spawned task runs.
+            assert tool_events(output) == [
+                {
+                    "type": "tool_event",
+                    "request_id": "r1",
+                    "phase": "start",
+                    "name": "echo_test",
+                    "args": {"value": "background"},
+                }
+            ]
+
+            await captured[0]
+
+        frames = tool_events(output)
+        assert len(frames) == 2
+        assert frames[1] == {
+            "type": "tool_event",
+            "request_id": "r1",
+            "phase": "end",
+            "name": "echo_test",
+            "ok": True,
+        }
+
+    @pytest.mark.asyncio
+    async def test_background_run_after_end_request_uses_retained_request(self) -> None:
+        """A background run whose task completes post-settle still correlates."""
+        instance, output = runner()
+
+        await instance._handle_message(initialize({"tool_events": True}))
+        instance.begin_request(7, "r1")
+
+        captured: list[Any] = []
+        with (
+            patch(
+                "chibi.services.providers.tools.tool.task_manager.run_task",
+                side_effect=self.capture_coro(captured),
+            ),
+            patch("chibi.services.bot.handle_tool_response", new=AsyncMock(return_value=None)),
+        ):
+            await EchoTool.tool(value="delegation", interface=running_tool_events(7), run_in_background=True)
+
+            # The parent's terminal frame settles the request before the task runs.
+            instance.end_request(7, "r1")
+
+            await captured[0]
+
+        frames = tool_events(output)
+        assert [frame["phase"] for frame in frames] == ["start", "end"]
+        assert all(frame["request_id"] == "r1" for frame in frames)
+
+    @pytest.mark.asyncio
+    async def test_background_delivery_failure_reports_not_ok(self) -> None:
+        """A raised exception in the background task emits an end frame with ok false."""
+        instance, output = runner()
+
+        await instance._handle_message(initialize({"tool_events": True}))
+        instance.begin_request(7, "r1")
+
+        captured: list[Any] = []
+        with (
+            patch(
+                "chibi.services.providers.tools.tool.task_manager.run_task",
+                side_effect=self.capture_coro(captured),
+            ),
+            patch("chibi.services.bot.handle_tool_response", new=AsyncMock(side_effect=RuntimeError("send failed"))),
+        ):
+            await EchoTool.tool(value="failing-send", interface=running_tool_events(7), run_in_background=True)
+
+            with pytest.raises(RuntimeError, match="send failed"):
+                await captured[0]
+
+        frames = tool_events(output)
+        assert [frame["phase"] for frame in frames] == ["start", "end"]
+        assert frames[1]["ok"] is False
+        assert frames[1]["result_preview"] == "send failed"
+
+    @pytest.mark.asyncio
+    async def test_background_run_on_closed_interface_emits_nothing(self) -> None:
+        """A background run on an already-finished interface emits nothing."""
+        instance, output = runner()
+
+        await instance._handle_message(initialize({"tool_events": True}))
+        instance.begin_request(7, "r1")
+
+        def swallow(coro: Any, **kwargs: Any) -> None:
+            coro.close()
+            return None
+
+        closed = SimpleNamespace(thread_id=7, is_closed=True)
+        with patch("chibi.services.providers.tools.tool.task_manager.run_task", side_effect=swallow):
+            result = await EchoTool.tool(value="closed-bg", interface=closed, run_in_background=True)
+
+        assert result.status == "tool is running in background"
+        assert tool_events(output) == []
+
+
 class TestNoEmission:
     """Paths that must never emit a tool_event frame."""
 
@@ -357,11 +515,11 @@ class TestNoEmission:
         assert tool_events(output) == []
 
     @pytest.mark.asyncio
-    async def test_background_run_emits_nothing(self) -> None:
-        """A run_in_background tool call emits nothing, unconditionally."""
+    async def test_background_run_without_optin_emits_nothing(self) -> None:
+        """A run_in_background call without the tool_events opt-in emits nothing."""
         instance, output = runner()
 
-        await instance._handle_message(initialize({"tool_events": True}))
+        await instance._handle_message(initialize())
         instance.begin_request(7, "r1")
 
         def swallow(coro: Any, **kwargs: Any) -> None:
@@ -411,8 +569,13 @@ class TestNoEmission:
         assert tool_events(output) == []
 
     @pytest.mark.asyncio
-    async def test_after_end_request_emits_nothing(self) -> None:
-        """A call after the request was retired emits nothing."""
+    async def test_after_end_request_emits_with_retained_request(self) -> None:
+        """A call after the request was retired still emits with the retained id.
+
+        Continuation turns spawned by ``send_tool_answer`` never call
+        ``begin_request``, so post-settle frames resolve the request id from
+        the per-thread last-request slot kept by ``end_request``.
+        """
         instance, output = runner()
 
         await instance._handle_message(initialize({"tool_events": True}))
@@ -421,7 +584,9 @@ class TestNoEmission:
 
         await EchoTool.tool(value="after-end", interface=running_tool_events(7))
 
-        assert tool_events(output) == []
+        frames = tool_events(output)
+        assert [frame["phase"] for frame in frames] == ["start", "end"]
+        assert all(frame["request_id"] == "r1" for frame in frames)
 
 
 class TestSubagentEmission:
@@ -546,17 +711,25 @@ class TestSubagentEmission:
         assert tool_events(output) == []
 
     @pytest.mark.asyncio
-    async def test_subagent_call_after_end_request_emits_nothing(self) -> None:
-        """A sub-agent call after the parent request was retired emits nothing."""
+    async def test_subagent_call_after_end_request_emits_with_retained_request(self) -> None:
+        """A sub-agent call on a post-settle parent request still emits.
+
+        Background delegations run their subagents after the master's result
+        frame has retired the request; the frames must still correlate to the
+        parent request via the retained last-request slot.
+        """
         instance, output = runner()
 
         await instance._handle_message(initialize({"tool_events": True}))
         instance.begin_request(7, "r1")
         instance.end_request(7, "r1")
 
-        await EchoTool.tool(value="after-end", interface=None, caller_thread_id=7)
+        result = await EchoTool.tool(value="after-end", interface=None, caller_thread_id=7)
 
-        assert tool_events(output) == []
+        assert result.status == "ok"
+        frames = tool_events(output)
+        assert [frame["phase"] for frame in frames] == ["start", "end"]
+        assert all(frame["request_id"] == "r1" for frame in frames)
 
 
 class TestWriteFailureResilience:

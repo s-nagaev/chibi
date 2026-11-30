@@ -127,8 +127,9 @@ class ChibiTool:
         never propagated), so they fall back to the ``caller_thread_id`` the
         provider layer injects into every tool payload; the IDE sink then
         correlates the frame to the parent request still active on that
-        thread. Background runs and calls with neither an interface nor a
-        ``caller_thread_id`` emit nothing. Emission is best effort: the
+        thread. Calls with neither an interface nor a ``caller_thread_id``
+        emit nothing. Background runs emit through the same tracker while
+        they execute (see :meth:`tool`). Emission is best effort: the
         tracker swallows transport failures, so a broken stdout never affects
         the tool result.
 
@@ -160,6 +161,35 @@ class ChibiTool:
             thread_id, cls.name, response.status == "ok", _tool_event_preview(response)
         )
         return response
+
+    @classmethod
+    async def _finish_background_with_event(cls, coro: Coroutine[Any, Any, None], thread_id: int) -> None:
+        """Run a spawned background tool call and emit its ``tool_event`` end frame.
+
+        The matching start frame is emitted by :meth:`tool` right before the
+        coroutine is handed to the task manager, so this wrapper only closes
+        the lifecycle. ``_get_and_send_tool_call_result`` resolves tool
+        failures internally and delivers them through the interface, so a
+        normal completion always reports ``ok`` without a preview (the result
+        reaches the client as a background message, not as a preview), while
+        an exception in the delivery path reports ``ok`` false and is
+        re-raised for the task manager. Emission is best effort and never
+        masks the original failure.
+
+        Args:
+            coro: The background coroutine produced by
+                :meth:`_get_and_send_tool_call_result`.
+            thread_id: Session thread the parent request runs on.
+
+        Raises:
+            Exception: Whatever the wrapped coroutine raises.
+        """
+        try:
+            await coro
+        except Exception as exc:
+            await tool_event_tracker.tool_finished(thread_id, cls.name, False, str(exc))
+            raise
+        await tool_event_tracker.tool_finished(thread_id, cls.name, True, None)
 
     @classmethod
     async def tool(cls, *args, run_in_background: bool | None = None, **kwargs: Any) -> ToolResponseSchema:
@@ -206,9 +236,17 @@ class ChibiTool:
         if not background_run_ready:
             return await cls._run_foreground(args, kwargs)
 
-        coro = cls._get_and_send_tool_call_result(*args, **kwargs)
+        # background_run_ready guarantees a truthy interface on this branch.
+        thread_id = cast(UserInterface, interface).thread_id
+        coro: Coroutine[Any, Any, None] = cls._get_and_send_tool_call_result(*args, **kwargs)
+        if tool_event_tracker.enabled and not getattr(interface, "is_closed", False):
+            # The parent request's id is resolved by the sink while it is
+            # still active; after the parent's result frame the retained
+            # per-thread slot takes over, so the frames correlate either way.
+            await tool_event_tracker.tool_started(thread_id, cls.name, _tool_event_args(kwargs))
+            coro = cls._finish_background_with_event(coro, thread_id)
         user_id = kwargs.get("user_id", -1)
-        task_manager.run_task(coro=coro, user_id=user_id, thread_id=interface.thread_id if interface else 0)
+        task_manager.run_task(coro=coro, user_id=user_id, thread_id=thread_id)
         return ToolResponseSchema(
             tool_name=cls.name,
             status="tool is running in background",

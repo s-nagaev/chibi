@@ -370,6 +370,7 @@ class StdioRunner:
         self._subagent_requests: dict[int, _SubagentRequestState] = {}
         self._subagent_emissions: set[asyncio.Task[None]] = set()
         self._active_requests: dict[int, str] = {}
+        self._last_requests: dict[int, str] = {}
         self._delta_requests: dict[str, int] = {}
         self._delta_buffers: dict[str, list[str]] = {}
         self._delta_last_flush: dict[str, float] = {}
@@ -646,7 +647,14 @@ class StdioRunner:
         The active-request map entry is dropped first (only when this request
         still owns the thread, so a newer request on the same thread is never
         evicted), which closes the ``tool_event`` emission gate for this
-        request. A sealed subagent state that still counts running background
+        request. The finished request id is retained in the per-thread
+        ``_last_requests`` slot, though: continuation turns spawned by
+        ``send_tool_answer`` (background delegations and their subagents)
+        never call :meth:`begin_request`, so post-settle ``tool_event``
+        frames resolve their request id from the slot instead of the map and
+        are still emitted. A newer request overwrites the slot via its own
+        :meth:`end_request`. A sealed subagent state that still counts
+        running background
         subagents is retained instead of retired: their natural finishes keep
         emitting lifecycle frames after the result, and the last finish
         retires the state (:meth:`subagent_finished`), as do :meth:`kill_flush`
@@ -658,6 +666,7 @@ class StdioRunner:
         """
         if self._active_requests.get(thread_id) == request_id:
             self._active_requests.pop(thread_id, None)
+            self._last_requests[thread_id] = request_id
         state = self._subagent_requests.get(thread_id)
         if state is not None and state["request_id"] == request_id:
             if state["sealed"] and state["active"] > 0:
@@ -743,9 +752,12 @@ class StdioRunner:
         The owning request id is resolved from the dedicated active-request map,
         never from the gated subagent state, so a client that declared
         ``tool_events`` without ``subagents`` still receives its tool calls.
-        A call with no live request on the thread (a background continuation
-        after the request finished) resolves to nothing and is dropped: there
-        is no request context to attribute it to. The args payload is bounded
+        When the map has no live request on the thread (a background
+        continuation after the request finished) the id falls back to the
+        retained last-request slot kept by :meth:`end_request`, so frames
+        from continuation turns still correlate to the parent request. Only
+        a thread that never ran a request in this session resolves to
+        nothing and is dropped. The args payload is bounded
         by :func:`_cap_tool_args`. On a write failure the frame is logged and
         dropped, mirroring the background message policy.
 
@@ -757,6 +769,8 @@ class StdioRunner:
         if not self._tool_events_enabled:
             return
         request_id = self._active_requests.get(thread_id)
+        if request_id is None:
+            request_id = self._last_requests.get(thread_id)
         if request_id is None:
             logger.debug("Dropping a tool_event start for thread {}: no active request", thread_id)
             return
@@ -776,9 +790,10 @@ class StdioRunner:
         """Write one ``tool_event`` end frame for the active request on a thread.
 
         The owning request id is resolved from the dedicated active-request map
-        (:meth:`tool_started`). A call with no live request on the thread is
-        dropped. The result preview is truncated to
-        :data:`TOOL_EVENT_RESULT_PREVIEW_MAX_CHARS`; it is omitted only when
+        (:meth:`tool_started`), with the same retained last-request fallback
+        for post-settle continuation turns. A call on a thread that never ran
+        a request in this session is dropped. The result preview is truncated
+        to :data:`TOOL_EVENT_RESULT_PREVIEW_MAX_CHARS`; it is omitted only when
         there is no result to preview. On a write failure the frame is logged
         and dropped.
 
@@ -791,6 +806,8 @@ class StdioRunner:
         if not self._tool_events_enabled:
             return
         request_id = self._active_requests.get(thread_id)
+        if request_id is None:
+            request_id = self._last_requests.get(thread_id)
         if request_id is None:
             logger.debug("Dropping a tool_event end for thread {}: no active request", thread_id)
             return
