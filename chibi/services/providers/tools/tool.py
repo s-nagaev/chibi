@@ -119,11 +119,16 @@ class ChibiTool:
     async def _run_foreground(cls, args: tuple[Any, ...], kwargs: dict[str, Any]) -> ToolResponseSchema:
         """Run a foreground tool call, emitting ``tool_event`` frames when opted in.
 
-        Frames are emitted only for a live, in-session foreground call: the
-        interface must be present and still open, and a sink must be bound
-        (the client declared the ``tool_events`` capability at handshake).
-        Background runs and interface-less (sub-agent-internal) calls never
-        reach this method, so they emit nothing. Emission is best effort: the
+        Frames are emitted only for a live, in-session foreground call: a sink
+        must be bound (the client declared the ``tool_events`` capability at
+        handshake) and the call must resolve to a session thread. Top-level
+        calls carry an interface and use its ``thread_id``. Sub-agent-internal
+        calls have no interface by design (the parent's interface object is
+        never propagated), so they fall back to the ``caller_thread_id`` the
+        provider layer injects into every tool payload; the IDE sink then
+        correlates the frame to the parent request still active on that
+        thread. Background runs and calls with neither an interface nor a
+        ``caller_thread_id`` emit nothing. Emission is best effort: the
         tracker swallows transport failures, so a broken stdout never affects
         the tool result.
 
@@ -135,9 +140,16 @@ class ChibiTool:
             The tool response, exactly as the plain foreground path returns it.
         """
         interface = kwargs.get("interface")
-        if interface is None or getattr(interface, "is_closed", False) or not tool_event_tracker.enabled:
-            return await cls._get_tool_call_result(*args, **kwargs)
-        thread_id = interface.thread_id
+        if interface is not None:
+            if getattr(interface, "is_closed", False) or not tool_event_tracker.enabled:
+                return await cls._get_tool_call_result(*args, **kwargs)
+            thread_id = interface.thread_id
+        else:
+            if not tool_event_tracker.enabled:
+                return await cls._get_tool_call_result(*args, **kwargs)
+            thread_id = kwargs.get("caller_thread_id")
+            if thread_id is None:
+                return await cls._get_tool_call_result(*args, **kwargs)
         await tool_event_tracker.tool_started(thread_id, cls.name, _tool_event_args(kwargs))
         try:
             response = await cls._get_tool_call_result(*args, **kwargs)

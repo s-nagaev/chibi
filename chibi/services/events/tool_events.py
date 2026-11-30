@@ -9,9 +9,13 @@ sink (every non-IDE runner, and IDE sessions without the ``tool_events``
 capability) the calls are silent no-ops with zero wire traffic.
 
 A tool call only ever reaches the tracker when a request context exists: the
-dispatch path skips background runs and interface-less (sub-agent-internal)
-calls before calling it, and the sink additionally resolves the owning request
-id from its active-request map, so a call with no live request emits nothing.
+dispatch path skips background runs and calls with neither an interface nor a
+``caller_thread_id`` before calling it, and the sink additionally resolves the
+owning request id from its active-request map, so a call with no live request
+emits nothing. Sub-agent-internal calls arrive with the parent session's
+``caller_thread_id`` (the provider layer injects it into every tool payload),
+so their frames correlate to the parent request that is still active on that
+thread.
 """
 
 from __future__ import annotations
