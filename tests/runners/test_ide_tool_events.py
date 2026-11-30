@@ -375,8 +375,8 @@ class TestNoEmission:
         assert tool_events(output) == []
 
     @pytest.mark.asyncio
-    async def test_interface_less_call_emits_nothing(self) -> None:
-        """A call with no interface (sub-agent internal) emits nothing."""
+    async def test_interface_less_call_without_caller_thread_id_emits_nothing(self) -> None:
+        """A call with no interface and no caller thread id emits nothing."""
         instance, output = runner()
 
         await instance._handle_message(initialize({"tool_events": True}))
@@ -420,6 +420,141 @@ class TestNoEmission:
         instance.end_request(7, "r1")
 
         await EchoTool.tool(value="after-end", interface=running_tool_events(7))
+
+        assert tool_events(output) == []
+
+
+class TestSubagentEmission:
+    """Sub-agent-internal calls emit frames correlated to the parent request.
+
+    A sub-agent tool call has no interface (the parent's interface object is
+    never propagated), but the provider layer injects the parent session's
+    ``caller_thread_id`` into every tool payload. The emission falls back to
+    it, so the sink resolves the parent request id from the active-request
+    map and the desktop frontend renders the bubble on the parent message.
+    """
+
+    @pytest.mark.asyncio
+    async def test_subagent_call_emits_frames_correlated_to_parent_request(self) -> None:
+        """An interface-less call with caller_thread_id emits start/end frames."""
+        instance, output = runner()
+
+        await instance._handle_message(initialize({"tool_events": True}))
+        instance.begin_request(7, "r1")
+
+        result = await EchoTool.tool(
+            value="subagent-work",
+            interface=None,
+            caller_thread_id=7,
+            caller_storage_id=3,
+            caller_model="sub-model",
+            caller_provider="sub-provider",
+        )
+
+        assert result.status == "ok"
+        assert tool_events(output) == [
+            {
+                "type": "tool_event",
+                "request_id": "r1",
+                "phase": "start",
+                "name": "echo_test",
+                "args": {"value": "subagent-work"},
+            },
+            {
+                "type": "tool_event",
+                "request_id": "r1",
+                "phase": "end",
+                "name": "echo_test",
+                "ok": True,
+                "result_preview": '{"echo": "subagent-work"}',
+            },
+        ]
+
+    @pytest.mark.asyncio
+    async def test_subagent_context_keys_are_stripped_from_args(self) -> None:
+        """Injected session-context keys never leak into the frame args."""
+        instance, output = runner()
+
+        await instance._handle_message(initialize({"tool_events": True}))
+        instance.begin_request(7, "r1")
+
+        await EchoTool.tool(
+            value="leak-check",
+            interface=None,
+            caller_thread_id=7,
+            caller_storage_id=3,
+        )
+
+        start = tool_events(output)[0]
+        assert start["args"] == {"value": "leak-check"}
+
+    @pytest.mark.asyncio
+    async def test_failed_subagent_tool_reports_not_ok(self) -> None:
+        """A failing sub-agent tool emits a paired end frame with ok false."""
+        instance, output = runner()
+
+        await instance._handle_message(initialize({"tool_events": True}))
+        instance.begin_request(7, "r1")
+
+        result = await ErrorTool.tool(interface=None, caller_thread_id=7)
+
+        assert result.status == "error"
+        frames = tool_events(output)
+        assert [frame["phase"] for frame in frames] == ["start", "end"]
+        assert frames[1]["ok"] is False
+        assert frames[1]["result_preview"] == "boom"
+
+    @pytest.mark.asyncio
+    async def test_nested_subagent_call_correlates_to_same_request(self) -> None:
+        """A sub-sub-agent call (same caller thread, no interface) also emits."""
+        instance, output = runner()
+
+        await instance._handle_message(initialize({"tool_events": True}))
+        instance.begin_request(7, "r1")
+
+        await EchoTool.tool(
+            value="nested",
+            interface=None,
+            caller_thread_id=7,
+        )
+
+        frames = tool_events(output)
+        assert [frame["phase"] for frame in frames] == ["start", "end"]
+        assert all(frame["request_id"] == "r1" for frame in frames)
+
+    @pytest.mark.asyncio
+    async def test_subagent_call_without_optin_emits_nothing(self) -> None:
+        """Without the tool_events opt-in a sub-agent call still emits nothing."""
+        instance, output = runner()
+
+        await instance._handle_message(initialize())
+        instance.begin_request(7, "r1")
+
+        await EchoTool.tool(value="no-optin", interface=None, caller_thread_id=7)
+
+        assert tool_events(output) == []
+
+    @pytest.mark.asyncio
+    async def test_subagent_call_with_no_live_request_emits_nothing(self) -> None:
+        """With no live request on the parent thread the sink drops the frames."""
+        instance, output = runner()
+
+        await instance._handle_message(initialize({"tool_events": True}))
+
+        await EchoTool.tool(value="no-request", interface=None, caller_thread_id=7)
+
+        assert tool_events(output) == []
+
+    @pytest.mark.asyncio
+    async def test_subagent_call_after_end_request_emits_nothing(self) -> None:
+        """A sub-agent call after the parent request was retired emits nothing."""
+        instance, output = runner()
+
+        await instance._handle_message(initialize({"tool_events": True}))
+        instance.begin_request(7, "r1")
+        instance.end_request(7, "r1")
+
+        await EchoTool.tool(value="after-end", interface=None, caller_thread_id=7)
 
         assert tool_events(output) == []
 
