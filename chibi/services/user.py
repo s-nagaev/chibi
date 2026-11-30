@@ -2776,7 +2776,12 @@ async def clone_thread_messages(
     if old_thread_id in user.thread_working_dirs:
         user.thread_working_dirs[new_thread_id] = user.thread_working_dirs[old_thread_id]
 
-    user.thread_names[new_thread_id] = name or str(new_thread_id)
+    # Store the name only when explicitly given. A nameless clone (fork,
+    # new_thread_with_current_context without a name) must not fabricate a
+    # display name: str(new_thread_id) is the backend wire id, and storing it
+    # made the first-request sync overwrite the client-side title with digits.
+    if name:
+        user.thread_names[new_thread_id] = name
 
     await db.save_user(user)
     return len(existing_messages)

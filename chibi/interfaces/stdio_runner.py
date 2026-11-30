@@ -927,6 +927,12 @@ class StdioRunner:
         name = stored.strip()
         if not name or len(name) > MAX_THREAD_NAME_LENGTH:
             return
+        # Legacy guard: rows polluted by the old clone path hold the wire id
+        # itself as the "name". That placeholder never carried information, so
+        # skip it instead of letting a stale numeric string overwrite the
+        # client's own title.
+        if name == str(thread_id):
+            return
         await self._emit_thread_renamed(thread_id, name)
 
     def thread_renamed(self, thread_id: int, name: str) -> None:
