@@ -22,6 +22,8 @@ ToolFunction = Callable[P, Coroutine[Any, Any, ToolResponseSchema]]
 RegisteredFunctionsMap = dict[str, ToolFunction]
 ToolsDefinitionMap = dict[str, ChatCompletionToolParam]
 
+SUBAGENT_NAME_MAX_CHARS = 80
+
 _TOOL_EVENT_CONTEXT_KEYS: frozenset[str] = frozenset(
     {
         "interface",
@@ -50,6 +52,28 @@ def _tool_event_args(kwargs: dict[str, Any]) -> dict[str, Any]:
         The tool arguments without the injected session-context keys.
     """
     return {key: value for key, value in kwargs.items() if key not in _TOOL_EVENT_CONTEXT_KEYS}
+
+
+def _tool_event_subagent_name(kwargs: dict[str, Any]) -> str | None:
+    """Return the normalized ``subagent_name`` for a ``tool_event`` frame.
+
+    Only the delegate tool supplies the parameter; every other tool resolves
+    to ``None`` and its frames carry a null field. The value is trimmed and
+    capped at :data:`SUBAGENT_NAME_MAX_CHARS` so a model-supplied blob never
+    reaches the wire unbounded.
+
+    Args:
+        kwargs: The full tool-invocation payload.
+
+    Returns:
+        The trimmed, length-capped name, or None when the parameter is
+        absent, empty or not a string.
+    """
+    value = kwargs.get("subagent_name")
+    if not isinstance(value, str):
+        return None
+    normalized = value.strip()[:SUBAGENT_NAME_MAX_CHARS]
+    return normalized or None
 
 
 def _tool_event_preview(response: ToolResponseSchema) -> str:
@@ -108,12 +132,26 @@ class ChibiTool:
             return ToolResponseSchema(tool_name=cls.name, status="error", result=str(e))
 
     @classmethod
-    async def _get_and_send_tool_call_result(cls, *args, **kwargs) -> None:
+    async def _get_and_send_tool_call_result(cls, *args, **kwargs) -> ToolResponseSchema:
+        """Resolve and deliver the tool result for a background run.
+
+        The response is returned so the background ``tool_event`` wrapper can
+        report the actual outcome: a tool function that failed internally
+        resolves to an error-status response here, not to an exception.
+
+        Args:
+            *args: Positional arguments forwarded to the tool function.
+            **kwargs: Keyword arguments forwarded to the tool function.
+
+        Returns:
+            The resolved tool response after it has been delivered.
+        """
         from chibi.services.bot import handle_tool_response
 
         interface = cls.get_interface(kwargs)
         tool_call_result = await cls._get_tool_call_result(*args, **kwargs)
         await handle_tool_response(tool_response=tool_call_result, interface=interface)
+        return tool_call_result
 
     @classmethod
     async def _run_foreground(cls, args: tuple[Any, ...], kwargs: dict[str, Any]) -> ToolResponseSchema:
@@ -151,45 +189,69 @@ class ChibiTool:
             thread_id = kwargs.get("caller_thread_id")
             if thread_id is None:
                 return await cls._get_tool_call_result(*args, **kwargs)
-        await tool_event_tracker.tool_started(thread_id, cls.name, _tool_event_args(kwargs))
+        subagent_name = _tool_event_subagent_name(kwargs)
+        await tool_event_tracker.tool_started(
+            thread_id, cls.name, _tool_event_args(kwargs), subagent_name=subagent_name
+        )
         try:
             response = await cls._get_tool_call_result(*args, **kwargs)
         except Exception as exc:
-            await tool_event_tracker.tool_finished(thread_id, cls.name, False, str(exc))
+            await tool_event_tracker.tool_finished(
+                thread_id, cls.name, False, str(exc), subagent_name=subagent_name
+            )
             raise
         await tool_event_tracker.tool_finished(
-            thread_id, cls.name, response.status == "ok", _tool_event_preview(response)
+            thread_id, cls.name, response.status == "ok", _tool_event_preview(response), subagent_name=subagent_name
         )
         return response
 
     @classmethod
-    async def _finish_background_with_event(cls, coro: Coroutine[Any, Any, None], thread_id: int) -> None:
+    async def _finish_background_with_event(
+        cls,
+        coro: Coroutine[Any, Any, ToolResponseSchema],
+        thread_id: int,
+        subagent_name: str | None = None,
+    ) -> ToolResponseSchema:
         """Run a spawned background tool call and emit its ``tool_event`` end frame.
 
         The matching start frame is emitted by :meth:`tool` right before the
         coroutine is handed to the task manager, so this wrapper only closes
         the lifecycle. ``_get_and_send_tool_call_result`` resolves tool
-        failures internally and delivers them through the interface, so a
-        normal completion always reports ``ok`` without a preview (the result
-        reaches the client as a background message, not as a preview), while
-        an exception in the delivery path reports ``ok`` false and is
-        re-raised for the task manager. Emission is best effort and never
-        masks the original failure.
+        failures internally and delivers them through the interface, so the
+        returned response's status is the authoritative outcome: an
+        error-status response reports ``ok`` false with the error as the
+        preview, a normal completion reports ``ok`` true without a preview
+        (the result reaches the client as a background message, not as a
+        preview), and an exception in the delivery path reports ``ok`` false
+        and is re-raised for the task manager. Emission is best effort and
+        never masks the original failure.
 
         Args:
             coro: The background coroutine produced by
                 :meth:`_get_and_send_tool_call_result`.
             thread_id: Session thread the parent request runs on.
+            subagent_name: Optional human-readable subagent name carried on
+                the frame.
+
+        Returns:
+            The resolved tool response, so the wrapped coroutine keeps the
+            same result type as the coroutine it replaces.
 
         Raises:
             Exception: Whatever the wrapped coroutine raises.
         """
         try:
-            await coro
+            response = await coro
         except Exception as exc:
-            await tool_event_tracker.tool_finished(thread_id, cls.name, False, str(exc))
+            await tool_event_tracker.tool_finished(
+                thread_id, cls.name, False, str(exc), subagent_name=subagent_name
+            )
             raise
-        await tool_event_tracker.tool_finished(thread_id, cls.name, True, None)
+        ok = response.status == "ok"
+        await tool_event_tracker.tool_finished(
+            thread_id, cls.name, ok, None if ok else _tool_event_preview(response), subagent_name=subagent_name
+        )
+        return response
 
     @classmethod
     async def tool(cls, *args, run_in_background: bool | None = None, **kwargs: Any) -> ToolResponseSchema:
@@ -238,13 +300,16 @@ class ChibiTool:
 
         # background_run_ready guarantees a truthy interface on this branch.
         thread_id = cast(UserInterface, interface).thread_id
-        coro: Coroutine[Any, Any, None] = cls._get_and_send_tool_call_result(*args, **kwargs)
+        coro: Coroutine[Any, Any, ToolResponseSchema] = cls._get_and_send_tool_call_result(*args, **kwargs)
+        subagent_name = _tool_event_subagent_name(kwargs)
         if tool_event_tracker.enabled and not getattr(interface, "is_closed", False):
             # The parent request's id is resolved by the sink while it is
             # still active; after the parent's result frame the retained
             # per-thread slot takes over, so the frames correlate either way.
-            await tool_event_tracker.tool_started(thread_id, cls.name, _tool_event_args(kwargs))
-            coro = cls._finish_background_with_event(coro, thread_id)
+            await tool_event_tracker.tool_started(
+                thread_id, cls.name, _tool_event_args(kwargs), subagent_name=subagent_name
+            )
+            coro = cls._finish_background_with_event(coro, thread_id, subagent_name)
         user_id = kwargs.get("user_id", -1)
         task_manager.run_task(coro=coro, user_id=user_id, thread_id=thread_id)
         return ToolResponseSchema(

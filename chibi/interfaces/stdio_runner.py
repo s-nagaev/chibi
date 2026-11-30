@@ -746,7 +746,9 @@ class StdioRunner:
         if self._subagent_emissions:
             await asyncio.gather(*list(self._subagent_emissions), return_exceptions=True)
 
-    async def tool_started(self, thread_id: int, name: str, args: dict[str, Any]) -> None:
+    async def tool_started(
+        self, thread_id: int, name: str, args: dict[str, Any], subagent_name: str | None = None
+    ) -> None:
         """Write one ``tool_event`` start frame for the active request on a thread.
 
         The owning request id is resolved from the dedicated active-request map,
@@ -758,13 +760,15 @@ class StdioRunner:
         from continuation turns still correlate to the parent request. Only
         a thread that never ran a request in this session resolves to
         nothing and is dropped. The args payload is bounded
-        by :func:`_cap_tool_args`. On a write failure the frame is logged and
-        dropped, mirroring the background message policy.
+        by :func:`_cap_tool_args`. The optional ``subagent_name`` travels on
+        the frame as a string-or-null field. On a write failure the frame is
+        logged and dropped, mirroring the background message policy.
 
         Args:
             thread_id: Thread whose active request owns the tool call.
             name: The tool name being invoked.
             args: The tool arguments, as supplied by the model.
+            subagent_name: Optional human-readable subagent name.
         """
         if not self._tool_events_enabled:
             return
@@ -780,13 +784,21 @@ class StdioRunner:
             "phase": "start",
             "name": name,
             "args": _cap_tool_args(args),
+            "subagent_name": subagent_name,
         }
         try:
             await self._write(frame)
         except Exception:
             logger.exception("Failed to deliver a tool_event start for thread {}", thread_id)
 
-    async def tool_finished(self, thread_id: int, name: str, ok: bool, result_preview: str | None) -> None:
+    async def tool_finished(
+        self,
+        thread_id: int,
+        name: str,
+        ok: bool,
+        result_preview: str | None,
+        subagent_name: str | None = None,
+    ) -> None:
         """Write one ``tool_event`` end frame for the active request on a thread.
 
         The owning request id is resolved from the dedicated active-request map
@@ -794,14 +806,16 @@ class StdioRunner:
         for post-settle continuation turns. A call on a thread that never ran
         a request in this session is dropped. The result preview is truncated
         to :data:`TOOL_EVENT_RESULT_PREVIEW_MAX_CHARS`; it is omitted only when
-        there is no result to preview. On a write failure the frame is logged
-        and dropped.
+        there is no result to preview. The optional ``subagent_name`` travels
+        on the frame as a string-or-null field. On a write failure the frame
+        is logged and dropped.
 
         Args:
             thread_id: Thread whose active request owns the tool call.
             name: The tool name that finished.
             ok: Whether the tool reported a successful result.
             result_preview: A textual preview of the tool result, if any.
+            subagent_name: Optional human-readable subagent name.
         """
         if not self._tool_events_enabled:
             return
@@ -817,6 +831,7 @@ class StdioRunner:
             "phase": "end",
             "name": name,
             "ok": ok,
+            "subagent_name": subagent_name,
         }
         preview = _cap_result_preview(result_preview)
         if preview is not None:

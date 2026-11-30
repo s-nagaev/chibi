@@ -11,7 +11,7 @@ from chibi.config import gpt_settings
 from chibi.schemas.app import ChatResponseSchema, ModelChangeSchema
 from chibi.services.events.subagent_events import subagent_tracker
 from chibi.services.providers.tools.exceptions import ToolException
-from chibi.services.providers.tools.tool import ChibiTool
+from chibi.services.providers.tools.tool import SUBAGENT_NAME_MAX_CHARS, ChibiTool
 from chibi.services.providers.tools.utils import (
     AdditionalOptions,
     get_models_available_to_user,
@@ -73,11 +73,31 @@ class DelegateTool(ChibiTool):
                 "type": "object",
                 "properties": {
                     "prompt": {"type": "string", "description": "Prompt"},
-                    "provider_name": {"type": "string", "description": "Provider name, i.e. 'OpenAI'"},
-                    "model_name": {"type": "string", "description": "Model name, i.e. 'gpt-5.2'"},
+                    "provider_and_model": {
+                        "type": "string",
+                        "description": (
+                            "Provider and model as a single 'provider/model_name' string, "
+                            "i.e. 'OpenAI/gpt-5.2' (case-insensitive)"
+                        ),
+                    },
+                    "provider_name": {
+                        "type": "string",
+                        "description": "Deprecated: use provider_and_model. Provider name, i.e. 'OpenAI'",
+                    },
+                    "model_name": {
+                        "type": "string",
+                        "description": "Deprecated: use provider_and_model. Model name, i.e. 'gpt-5.2'",
+                    },
+                    "subagent_name": {
+                        "type": "string",
+                        "description": (
+                            "Optional short human-readable name of the subagent shown in the UI "
+                            "(max 80 characters)"
+                        ),
+                    },
                     "timeout": {"type": "integer", "description": "Timeout in seconds", "default": 0},
                 },
-                "required": ["prompt", "provider_name", "model_name"],
+                "required": ["prompt"],
             },
         ),
     )
@@ -87,8 +107,10 @@ class DelegateTool(ChibiTool):
     async def function(
         cls,
         prompt: str,
+        provider_and_model: str | None = None,
         provider_name: str | None = None,
         model_name: str | None = None,
+        subagent_name: str | None = None,
         timeout: float | None = gpt_settings.delegate_task_timeout,
         **kwargs: Unpack[AdditionalOptions],
     ) -> dict[str, str]:
@@ -96,31 +118,52 @@ class DelegateTool(ChibiTool):
         if not user_id:
             raise ToolException("This function requires user_id to be automatically provided.")
 
-        if model_name and not provider_name:
-            raise ToolException("If you specify a model_name, you must also specify a provider_name.")
-
-        if provider_name and not model_name:
-            raise ToolException("If you specify a provider_name, you must also specify a model_name.")
-
         caller_model = kwargs.get("caller_model", "unknown model")
         caller_provider = kwargs["caller_provider"]
 
-        if model_name:
-            assert isinstance(provider_name, str)
+        if provider_and_model or provider_name or model_name:
             available_models: list[ModelChangeSchema] = await get_models_available_to_user(user_id=user_id)
+            combos = ", ".join(f"{model.provider}/{model.name}" for model in available_models)
 
-            model_setups = [
-                model for model in available_models if model.name == model_name and model.provider == provider_name
+            if provider_and_model:
+                raw = provider_and_model.strip()
+                provider_raw, sep, model_raw = raw.partition("/")
+                if not sep or not provider_raw.strip() or not model_raw.strip():
+                    raise ToolException(
+                        "provider_and_model must be in 'provider/model_name' format, i.e. 'OpenAI/gpt-5.2'. "
+                        f"Available combinations: {combos}"
+                    )
+                target_provider = provider_raw.strip()
+                target_model = model_raw.strip()
+            else:
+                if not (provider_name and model_name):
+                    raise ToolException(
+                        "provider_name and model_name must be given together, or use provider_and_model "
+                        "in 'provider/model_name' format. "
+                        f"Available combinations: {combos}"
+                    )
+                target_provider = provider_name
+                target_model = model_name
+
+            matches = [
+                model
+                for model in available_models
+                if model.provider.casefold() == target_provider.casefold()
+                and model.name.casefold() == target_model.casefold()
             ]
-            if not model_setups:
-                model_provider_map = (f"{model.name} ({model.provider})" for model in available_models)
+            if not matches:
                 raise ToolException(
-                    f"Model name <-> Provider name mismatch. Please check your model name and provider name."
-                    f"Available models: {', '.join(model_provider_map)}"
+                    "Unknown provider/model combination. Matching is case-insensitive. "
+                    f"Available combinations: {combos}"
                 )
+            provider_name = matches[0].provider
+            model_name = matches[0].name
         else:
-            model_name = caller_model
             provider_name = caller_provider
+            model_name = caller_model
+
+        if subagent_name is not None:
+            subagent_name = subagent_name.strip()[:SUBAGENT_NAME_MAX_CHARS] or None
 
         logger.log("DELEGATE", f"[{caller_model}] Delegating a task to {model_name}: {prompt}")
 

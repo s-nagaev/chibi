@@ -285,6 +285,7 @@ class TestForegroundEmission:
                 "phase": "start",
                 "name": "echo_test",
                 "args": {"value": "hello"},
+                "subagent_name": None,
             },
             {
                 "type": "tool_event",
@@ -293,6 +294,7 @@ class TestForegroundEmission:
                 "name": "echo_test",
                 "ok": True,
                 "result_preview": '{"echo": "hello"}',
+                "subagent_name": None,
             },
         ]
 
@@ -411,6 +413,7 @@ class TestBackgroundEmission:
                     "phase": "start",
                     "name": "echo_test",
                     "args": {"value": "background"},
+                    "subagent_name": None,
                 }
             ]
 
@@ -424,6 +427,7 @@ class TestBackgroundEmission:
             "phase": "end",
             "name": "echo_test",
             "ok": True,
+            "subagent_name": None,
         }
 
     @pytest.mark.asyncio
@@ -624,6 +628,7 @@ class TestSubagentEmission:
                 "phase": "start",
                 "name": "echo_test",
                 "args": {"value": "subagent-work"},
+                "subagent_name": None,
             },
             {
                 "type": "tool_event",
@@ -632,6 +637,7 @@ class TestSubagentEmission:
                 "name": "echo_test",
                 "ok": True,
                 "result_preview": '{"echo": "subagent-work"}',
+                "subagent_name": None,
             },
         ]
 
@@ -730,6 +736,104 @@ class TestSubagentEmission:
         frames = tool_events(output)
         assert [frame["phase"] for frame in frames] == ["start", "end"]
         assert all(frame["request_id"] == "r1" for frame in frames)
+
+
+class TestSubagentNameFrame:
+    """The optional ``subagent_name`` parameter travels on both frames."""
+
+    @pytest.mark.asyncio
+    async def test_subagent_name_is_forwarded_to_start_and_end(self) -> None:
+        """A tool called with ``subagent_name`` carries it on both frames."""
+        instance, output = runner()
+
+        await instance._handle_message(initialize({"tool_events": True}))
+        instance.begin_request(7, "r1")
+
+        await EchoTool.tool(value="named", subagent_name="Researcher", interface=running_tool_events(7))
+
+        frames = tool_events(output)
+        assert [frame["subagent_name"] for frame in frames] == ["Researcher", "Researcher"]
+
+    @pytest.mark.asyncio
+    async def test_subagent_name_is_trimmed_and_capped(self) -> None:
+        """The name is stripped of surrounding whitespace and capped at 80 chars."""
+        instance, output = runner()
+
+        await instance._handle_message(initialize({"tool_events": True}))
+        instance.begin_request(7, "r1")
+
+        oversized = "x" * 200
+        await EchoTool.tool(value="capped", subagent_name=oversized, interface=running_tool_events(7))
+
+        frames = tool_events(output)
+        assert all(len(frame["subagent_name"]) == 80 for frame in frames)
+
+    @pytest.mark.asyncio
+    async def test_whitespace_only_subagent_name_resolves_to_null(self) -> None:
+        """A whitespace-only name is dropped and the frame carries null."""
+        instance, output = runner()
+
+        await instance._handle_message(initialize({"tool_events": True}))
+        instance.begin_request(7, "r1")
+
+        await EchoTool.tool(value="blank", subagent_name="   ", interface=running_tool_events(7))
+
+        frames = tool_events(output)
+        assert all(frame["subagent_name"] is None for frame in frames)
+
+    @pytest.mark.asyncio
+    async def test_non_string_subagent_name_resolves_to_null(self) -> None:
+        """A non-string ``subagent_name`` value never reaches the frame."""
+        instance, output = runner()
+
+        await instance._handle_message(initialize({"tool_events": True}))
+        instance.begin_request(7, "r1")
+
+        await EchoTool.tool(value="typed", subagent_name=123, interface=running_tool_events(7))
+
+        frames = tool_events(output)
+        assert all(frame["subagent_name"] is None for frame in frames)
+
+    @pytest.mark.asyncio
+    async def test_background_run_carries_subagent_name_on_end_frame(self) -> None:
+        """A background run forwards the name to both its frames."""
+        instance, output = runner()
+
+        await instance._handle_message(initialize({"tool_events": True}))
+        instance.begin_request(7, "r1")
+
+        captured: list[Any] = []
+        with (
+            patch(
+                "chibi.services.providers.tools.tool.task_manager.run_task",
+                side_effect=self.capture_coro(captured),
+            ),
+            patch("chibi.services.bot.handle_tool_response", new=AsyncMock(return_value=None)),
+        ):
+            await EchoTool.tool(
+                value="bg-named", subagent_name="Builder", interface=running_tool_events(7), run_in_background=True
+            )
+
+            await captured[0]
+
+        frames = tool_events(output)
+        assert [frame["subagent_name"] for frame in frames] == ["Builder", "Builder"]
+
+    @staticmethod
+    def capture_coro(captured: list[Any]) -> Any:
+        """Build a ``run_task`` stand-in that collects the spawned coroutine.
+
+        Args:
+            captured: List the spawned coroutines are appended to.
+
+        Returns:
+            A synchronous ``run_task`` replacement.
+        """
+
+        def run_task(coro: Any, **kwargs: Any) -> None:
+            captured.append(coro)
+
+        return run_task
 
 
 class TestWriteFailureResilience:

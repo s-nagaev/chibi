@@ -30,11 +30,20 @@ from chibi.utils.app import SingletonMeta
 class ToolEventSink(Protocol):
     """Structural interface the IDE stdio runner exposes to the tracker."""
 
-    async def tool_started(self, thread_id: int, name: str, args: dict[str, Any]) -> None:
+    async def tool_started(
+        self, thread_id: int, name: str, args: dict[str, Any], subagent_name: str | None = None
+    ) -> None:
         """Emit a ``tool_event`` start frame for the active request on this thread."""
         ...
 
-    async def tool_finished(self, thread_id: int, name: str, ok: bool, result_preview: str | None) -> None:
+    async def tool_finished(
+        self,
+        thread_id: int,
+        name: str,
+        ok: bool,
+        result_preview: str | None,
+        subagent_name: str | None = None,
+    ) -> None:
         """Emit a ``tool_event`` end frame for the active request on this thread."""
         ...
 
@@ -73,7 +82,9 @@ class ToolEventTracker(metaclass=SingletonMeta):
         if self._sink is sink:
             self._sink = None
 
-    async def tool_started(self, thread_id: int, name: str, args: dict[str, Any]) -> None:
+    async def tool_started(
+        self, thread_id: int, name: str, args: dict[str, Any], subagent_name: str | None = None
+    ) -> None:
         """Forward a tool start to the active sink.
 
         A failing emission must never break the tool it describes, so any
@@ -83,15 +94,24 @@ class ToolEventTracker(metaclass=SingletonMeta):
             thread_id: Thread whose running request owns the tool call.
             name: The tool name being invoked.
             args: The tool arguments, as supplied by the model.
+            subagent_name: Optional human-readable subagent name, carried on
+                the frame as ``subagent_name`` (null when absent).
         """
         if self._sink is None:
             return
         try:
-            await self._sink.tool_started(thread_id, name, args)
+            await self._sink.tool_started(thread_id, name, args, subagent_name=subagent_name)
         except Exception:
             logger.exception("Failed to deliver a tool_event start for thread {}", thread_id)
 
-    async def tool_finished(self, thread_id: int, name: str, ok: bool, result_preview: str | None) -> None:
+    async def tool_finished(
+        self,
+        thread_id: int,
+        name: str,
+        ok: bool,
+        result_preview: str | None,
+        subagent_name: str | None = None,
+    ) -> None:
         """Forward a tool finish to the active sink.
 
         A failing emission must never break the tool it describes, so any
@@ -102,11 +122,13 @@ class ToolEventTracker(metaclass=SingletonMeta):
             name: The tool name that finished.
             ok: Whether the tool reported a successful result.
             result_preview: A textual preview of the tool result, if any.
+            subagent_name: Optional human-readable subagent name, carried on
+                the frame as ``subagent_name`` (null when absent).
         """
         if self._sink is None:
             return
         try:
-            await self._sink.tool_finished(thread_id, name, ok, result_preview)
+            await self._sink.tool_finished(thread_id, name, ok, result_preview, subagent_name=subagent_name)
         except Exception:
             logger.exception("Failed to deliver a tool_event end for thread {}", thread_id)
 
