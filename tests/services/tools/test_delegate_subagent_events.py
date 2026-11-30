@@ -139,8 +139,7 @@ class TestDelegateLifecycleEvents:
         ):
             result = await DelegateTool.function(
                 prompt="do something",
-                model_name="gpt-x",
-                provider_name="prov",
+                provider_and_model="prov/gpt-x",
                 **delegate_kwargs(),
             )
             await subagent_tracker.drain()
@@ -177,8 +176,7 @@ class TestDelegateLifecycleEvents:
         with pytest.raises(ToolException):
             await DelegateTool.function(
                 prompt="do something",
-                model_name="gpt-x",
-                provider_name=None,
+                provider_and_model="prov/unknown-model",
                 **delegate_kwargs(),
             )
         await subagent_tracker.drain()
@@ -199,8 +197,7 @@ class TestDelegateLifecycleEvents:
         ):
             await DelegateTool.function(
                 prompt="do something",
-                model_name="gpt-x",
-                provider_name="prov",
+                provider_and_model="prov/gpt-x",
                 timeout=0.01,
                 **delegate_kwargs(),
             )
@@ -224,8 +221,7 @@ class TestDelegateLifecycleEvents:
         ):
             await DelegateTool.function(
                 prompt="do something",
-                model_name="gpt-x",
-                provider_name="prov",
+                provider_and_model="prov/gpt-x",
                 **delegate_kwargs(),
             )
         await subagent_tracker.drain()
@@ -249,8 +245,7 @@ class TestDelegateLifecycleEvents:
         ):
             await DelegateTool.function(
                 prompt="do something",
-                model_name="gpt-x",
-                provider_name="prov",
+                provider_and_model="prov/gpt-x",
                 **delegate_kwargs(),
             )
             await subagent_tracker.drain()
@@ -289,8 +284,7 @@ class TestSubagentInstanceIds:
                 asyncio.create_task(
                     DelegateTool.function(
                         prompt=f"task {index}",
-                        model_name="gpt-x",
-                        provider_name="prov",
+                        provider_and_model="prov/gpt-x",
                         **delegate_kwargs(),
                     )
                 )
@@ -322,9 +316,7 @@ class TestSubagentInstanceIds:
             patch("chibi.services.providers.tools.common.get_models_available_to_user", fake_models_available),
         ):
             for _ in range(2):
-                await DelegateTool.function(
-                    prompt="do something", model_name="gpt-x", provider_name="prov", **delegate_kwargs()
-                )
+                await DelegateTool.function(prompt="do something", provider_and_model="prov/gpt-x", **delegate_kwargs())
                 await subagent_tracker.drain()
 
         ids = [event["id"] for event in agent_events(output) if event["event"] == "started"]
@@ -358,8 +350,7 @@ class TestBackgroundDelegationOutlivesRequest:
                 asyncio.create_task(
                     DelegateTool.function(
                         prompt=f"task {index}",
-                        model_name="gpt-x",
-                        provider_name="prov",
+                        provider_and_model="prov/gpt-x",
                         **delegate_kwargs(),
                     )
                 )

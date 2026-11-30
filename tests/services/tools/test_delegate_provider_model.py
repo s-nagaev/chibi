@@ -1,8 +1,8 @@
-"""DelegateTool target resolution: provider_and_model parsing and legacy fallback."""
+"""DelegateTool target resolution: provider_and_model parsing and legacy rejection."""
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 from unittest.mock import patch
 
 import pytest
@@ -16,6 +16,7 @@ AVAILABLE_MODELS = [
     ModelChangeSchema(provider="Melious", name="glm-5.3-flash", image_generation=False),
     ModelChangeSchema(provider="Melious", name="deepseek-v4.1-flash", image_generation=False),
     ModelChangeSchema(provider="OpenAI", name="gpt-5.2", image_generation=False),
+    ModelChangeSchema(provider="Gemini", name="models/gemini-3.8-flash", image_generation=False),
 ]
 
 
@@ -98,6 +99,13 @@ class TestProviderAndModelParsing:
         assert answer == "OpenAI/gpt-5.2"
 
     @pytest.mark.asyncio
+    async def test_split_happens_on_the_first_slash_only(self) -> None:
+        """A model name containing slashes survives the split on the first '/'."""
+        answer = await delegate(prompt="do something", provider_and_model="Gemini/models/gemini-3.8-flash")
+
+        assert answer == "Gemini/models/gemini-3.8-flash"
+
+    @pytest.mark.asyncio
     async def test_missing_separator_raises_with_available_combos(self) -> None:
         """A value without a slash enumerates the available combinations."""
         with pytest.raises(ToolException, match="provider/model_name"):
@@ -115,28 +123,52 @@ class TestProviderAndModelParsing:
         assert "OpenAI/gpt-5.2" in message
 
 
-class TestLegacyFallback:
-    """The deprecated provider_name/model_name pair keeps working."""
+class TestLegacyParamsRejected:
+    """The removed provider_name/model_name pair is refused with guidance."""
 
     @pytest.mark.asyncio
-    async def test_legacy_pair_still_resolves(self) -> None:
-        """A legacy provider/model pair delegates exactly as before."""
-        answer = await delegate(prompt="do something", provider_name="OpenAI", model_name="gpt-5.2")
-
-        assert answer == "OpenAI/gpt-5.2"
-
-    @pytest.mark.asyncio
-    async def test_legacy_pair_is_case_insensitive(self) -> None:
-        """Legacy pair matching against the registry is case-insensitive too."""
-        answer = await delegate(prompt="do something", provider_name="MELIOUS", model_name="GLM-5.3-FLASH")
-
-        assert answer == "Melious/glm-5.3-flash"
+    async def test_legacy_pair_is_rejected(self) -> None:
+        """Passing the full legacy pair raises instead of delegating."""
+        with pytest.raises(ToolException, match="provider_and_model"):
+            await delegate(prompt="do something", provider_name="OpenAI", model_name="gpt-5.2")
 
     @pytest.mark.asyncio
-    async def test_half_pair_raises(self) -> None:
-        """Only one of the legacy pair is rejected with guidance."""
+    async def test_half_legacy_pair_is_rejected(self) -> None:
+        """A single legacy field is rejected with the same guidance."""
         with pytest.raises(ToolException, match="provider_and_model"):
             await delegate(prompt="do something", model_name="gpt-5.2")
+
+    @pytest.mark.asyncio
+    async def test_legacy_pair_alongside_provider_and_model_is_rejected(self) -> None:
+        """Legacy fields are refused even when provider_and_model is also given."""
+        with pytest.raises(ToolException, match="no longer supported"):
+            await delegate(
+                prompt="do something",
+                provider_and_model="OpenAI/gpt-5.2",
+                provider_name="Melious",
+                model_name="glm-5.3-flash",
+            )
+
+    @pytest.mark.asyncio
+    async def test_error_names_the_replacement_parameter(self) -> None:
+        """The rejection message names provider_and_model and its format."""
+        with pytest.raises(ToolException) as excinfo:
+            await delegate(prompt="do something", provider_name="OpenAI", model_name="gpt-5.2")
+
+        message = str(excinfo.value)
+        assert "no longer supported" in message
+        assert "provider_and_model" in message
+        assert "provider/model_name" in message
+
+    @pytest.mark.asyncio
+    async def test_legacy_params_are_not_in_the_tool_schema(self) -> None:
+        """The declared schema exposes provider_and_model, not the legacy pair."""
+        parameters = DelegateTool.definition["function"]["parameters"]
+        properties = cast(dict[str, Any], parameters["properties"])
+
+        assert "provider_and_model" in properties
+        assert "provider_name" not in properties
+        assert "model_name" not in properties
 
     @pytest.mark.asyncio
     async def test_no_target_falls_back_to_caller_context(self) -> None:
@@ -144,31 +176,3 @@ class TestLegacyFallback:
         answer = await delegate(prompt="do something")
 
         assert answer == "caller-provider/caller-model"
-
-
-class TestPrecedence:
-    """provider_and_model wins when both forms are supplied."""
-
-    @pytest.mark.asyncio
-    async def test_provider_and_model_wins_over_legacy_pair(self) -> None:
-        """When both forms are given, only provider_and_model is honored."""
-        answer = await delegate(
-            prompt="do something",
-            provider_and_model="OpenAI/gpt-5.2",
-            provider_name="Melious",
-            model_name="glm-5.3-flash",
-        )
-
-        assert answer == "OpenAI/gpt-5.2"
-
-    @pytest.mark.asyncio
-    async def test_provider_and_model_wins_over_broken_legacy_pair(self) -> None:
-        """A valid provider_and_model rescues an unknown legacy pair."""
-        answer = await delegate(
-            prompt="do something",
-            provider_and_model="OpenAI/gpt-5.2",
-            provider_name="Nope",
-            model_name="nonsense",
-        )
-
-        assert answer == "OpenAI/gpt-5.2"

@@ -77,22 +77,17 @@ class DelegateTool(ChibiTool):
                         "type": "string",
                         "description": (
                             "Provider and model as a single 'provider/model_name' string, "
-                            "i.e. 'OpenAI/gpt-5.2' (case-insensitive)"
+                            "case-insensitive, split on the first '/'. Usage examples: "
+                            'provider_and_model="Melious/glm-5.3-flash"; '
+                            'provider_and_model="OpenAI/gpt-6-luna"; '
+                            'provider_and_model="Gemini/models/gemini-3.8-flash". '
+                            "The legacy provider_name and model_name fields are not accepted anymore."
                         ),
-                    },
-                    "provider_name": {
-                        "type": "string",
-                        "description": "Deprecated: use provider_and_model. Provider name, i.e. 'OpenAI'",
-                    },
-                    "model_name": {
-                        "type": "string",
-                        "description": "Deprecated: use provider_and_model. Model name, i.e. 'gpt-5.2'",
                     },
                     "subagent_name": {
                         "type": "string",
                         "description": (
-                            "Optional short human-readable name of the subagent shown in the UI "
-                            "(max 80 characters)"
+                            "Optional short human-readable name of the subagent shown in the UI (max 80 characters)"
                         ),
                     },
                     "timeout": {"type": "integer", "description": "Timeout in seconds", "default": 0},
@@ -114,6 +109,14 @@ class DelegateTool(ChibiTool):
         timeout: float | None = gpt_settings.delegate_task_timeout,
         **kwargs: Unpack[AdditionalOptions],
     ) -> dict[str, str]:
+        """Delegate one task to a sub-agent running a chosen provider/model.
+
+        The model target is selected exclusively through ``provider_and_model``
+        ("provider/model_name", case-insensitive, split on the first "/").
+        Usage examples: provider_and_model="Melious/glm-5.3-flash",
+        provider_and_model="OpenAI/gpt-6-luna",
+        provider_and_model="Gemini/models/gemini-3.8-flash".
+        """
         user_id = kwargs.get("user_id")
         if not user_id:
             raise ToolException("This function requires user_id to be automatically provided.")
@@ -121,29 +124,29 @@ class DelegateTool(ChibiTool):
         caller_model = kwargs.get("caller_model", "unknown model")
         caller_provider = kwargs["caller_provider"]
 
-        if provider_and_model or provider_name or model_name:
+        if provider_name or model_name:
+            # The legacy pair is removed from the schema on purpose: an
+            # explicit rejection keeps hallucinated legacy calls visible
+            # instead of silently redirecting them to the merged parameter.
+            raise ToolException(
+                "provider_name and model_name are no longer supported. Use the single "
+                "provider_and_model parameter in 'provider/model_name' format, "
+                "i.e. 'OpenAI/gpt-5.2'."
+            )
+
+        if provider_and_model:
             available_models: list[ModelChangeSchema] = await get_models_available_to_user(user_id=user_id)
             combos = ", ".join(f"{model.provider}/{model.name}" for model in available_models)
 
-            if provider_and_model:
-                raw = provider_and_model.strip()
-                provider_raw, sep, model_raw = raw.partition("/")
-                if not sep or not provider_raw.strip() or not model_raw.strip():
-                    raise ToolException(
-                        "provider_and_model must be in 'provider/model_name' format, i.e. 'OpenAI/gpt-5.2'. "
-                        f"Available combinations: {combos}"
-                    )
-                target_provider = provider_raw.strip()
-                target_model = model_raw.strip()
-            else:
-                if not (provider_name and model_name):
-                    raise ToolException(
-                        "provider_name and model_name must be given together, or use provider_and_model "
-                        "in 'provider/model_name' format. "
-                        f"Available combinations: {combos}"
-                    )
-                target_provider = provider_name
-                target_model = model_name
+            raw = provider_and_model.strip()
+            provider_raw, sep, model_raw = raw.partition("/")
+            if not sep or not provider_raw.strip() or not model_raw.strip():
+                raise ToolException(
+                    "provider_and_model must be in 'provider/model_name' format, i.e. 'OpenAI/gpt-5.2'. "
+                    f"Available combinations: {combos}"
+                )
+            target_provider = provider_raw.strip()
+            target_model = model_raw.strip()
 
             matches = [
                 model
