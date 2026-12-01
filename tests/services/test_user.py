@@ -97,6 +97,23 @@ async def test_clone_thread_messages_persists_cloned_history_on_real_local_stora
     assert refreshed.thread_names[202] == "regression-clone"
 
 
+async def test_clone_thread_messages_without_name_stores_no_placeholder(tmp_path: Path) -> None:
+    """Regression: a nameless clone must not store the numeric wire id as the thread name.
+
+    The old ``name or str(new_thread_id)`` fallback persisted the backend wire id (a 19-digit
+    hash for IDE threads) and the first-request sync then overwrote the client title with it.
+    """
+    db = LocalStorage(storage_path=str(tmp_path))
+    user = await db.get_or_create_user(user_id=888)
+    await db.add_message(user=user, message=Message(role="user", content="hello"), thread_id=111)
+
+    copied = await clone_thread_messages.__wrapped__(db, storage_id=888, old_thread_id=111, new_thread_id=222)
+
+    assert copied == 1
+    refreshed = await db.get_or_create_user(user_id=888)
+    assert 222 not in refreshed.thread_names
+
+
 def _make_last_resort_history() -> list[Message]:
     """Build a history with a tool pair, bulky dialogue turns and a protected last turn."""
     assistant = Message(

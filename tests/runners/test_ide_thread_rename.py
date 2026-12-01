@@ -521,6 +521,44 @@ class TestInitialSync:
         assert thread_renamed_frames(output) == []
 
     @pytest.mark.asyncio
+    async def test_numeric_placeholder_name_is_not_emitted(self) -> None:
+        """A legacy row holding the wire id as the name is skipped, not echoed to the client."""
+        instance, output = runner()
+        RUNNERS.append(instance)
+
+        async def fake_prompt(interface: StdioInterface) -> None:
+            await interface.send_message("answer")
+
+        with (
+            patch("chibi.interfaces.stdio_runner.handle_user_prompt", fake_prompt),
+            patched_stored_name(str(42)),
+        ):
+            await instance._handle_message(initialize({"thread_renames": True}))
+            await run_request(instance, "r1", 42)
+            await wait_for_results(output, ["r1"])
+
+        assert thread_renamed_frames(output) == []
+
+    @pytest.mark.asyncio
+    async def test_real_name_for_another_thread_id_still_emits(self) -> None:
+        """The placeholder guard matches only the thread's own id, not a coincidental name."""
+        instance, output = runner()
+        RUNNERS.append(instance)
+
+        async def fake_prompt(interface: StdioInterface) -> None:
+            await interface.send_message("answer")
+
+        with (
+            patch("chibi.interfaces.stdio_runner.handle_user_prompt", fake_prompt),
+            patched_stored_name("7"),
+        ):
+            await instance._handle_message(initialize({"thread_renames": True}))
+            await run_request(instance, "r1", 42)
+            await wait_for_results(output, ["r1"])
+
+        assert thread_renamed_frames(output) == [{"type": "thread_renamed", "thread_id": 42, "name": "7"}]
+
+    @pytest.mark.asyncio
     async def test_disabled_capability_emits_nothing(self) -> None:
         """Old clients (no opt-in) see zero thread_renamed frames."""
         instance, output = runner()

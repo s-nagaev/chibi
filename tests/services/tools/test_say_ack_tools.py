@@ -194,8 +194,7 @@ class TestLoudEmptyDelegationContract:
             with pytest.raises(ToolException, match="EMPTY report"):
                 await DelegateTool.function(
                     prompt="do something",
-                    model_name="gpt-x",
-                    provider_name="prov",
+                    provider_and_model="prov/gpt-x",
                     user_id=1,
                     caller_model="caller-model",
                     caller_provider="caller-provider",
@@ -214,8 +213,7 @@ class TestLoudEmptyDelegationContract:
         ):
             result = await DelegateTool.function(
                 prompt="do something",
-                model_name="gpt-x",
-                provider_name="prov",
+                provider_and_model="prov/gpt-x",
                 user_id=1,
                 caller_model="caller-model",
                 caller_provider="caller-provider",
@@ -237,8 +235,7 @@ class TestLoudEmptyDelegationContract:
         ):
             result: ToolResponseSchema = await DelegateTool.tool(
                 prompt="do something",
-                model_name="gpt-x",
-                provider_name="prov",
+                provider_and_model="prov/gpt-x",
                 user_id=1,
                 caller_model="caller-model",
                 caller_provider="caller-provider",
@@ -310,8 +307,7 @@ class TestLoudEmptyDelegationBackgroundVariant:
             task_manager_mock.run_task.side_effect = _capture_run_task
             acknowledgement = await DelegateTool.tool(
                 prompt="do something",
-                model_name="gpt-x",
-                provider_name="prov",
+                provider_and_model="prov/gpt-x",
                 user_id=1,
                 caller_model="caller-model",
                 caller_provider="caller-provider",

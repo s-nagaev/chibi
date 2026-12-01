@@ -73,11 +73,26 @@ class DelegateTool(ChibiTool):
                 "type": "object",
                 "properties": {
                     "prompt": {"type": "string", "description": "Prompt"},
-                    "provider_name": {"type": "string", "description": "Provider name, i.e. 'OpenAI'"},
-                    "model_name": {"type": "string", "description": "Model name, i.e. 'gpt-5.2'"},
+                    "provider_and_model": {
+                        "type": "string",
+                        "description": (
+                            "Provider and model as a single 'provider/model_name' string, "
+                            "case-insensitive, split on the first '/'. Usage examples: "
+                            'provider_and_model="Melious/glm-5.3-flash"; '
+                            'provider_and_model="OpenAI/gpt-6-luna"; '
+                            'provider_and_model="Gemini/models/gemini-3.8-flash". '
+                            "The legacy provider_name and model_name fields are not accepted anymore."
+                        ),
+                    },
+                    "subagent_name": {
+                        "type": "string",
+                        "description": (
+                            "Optional short human-readable name of the subagent shown in the UI (max 80 characters)"
+                        ),
+                    },
                     "timeout": {"type": "integer", "description": "Timeout in seconds", "default": 0},
                 },
-                "required": ["prompt", "provider_name", "model_name"],
+                "required": ["prompt"],
             },
         ),
     )
@@ -87,40 +102,76 @@ class DelegateTool(ChibiTool):
     async def function(
         cls,
         prompt: str,
+        provider_and_model: str | None = None,
         provider_name: str | None = None,
         model_name: str | None = None,
+        subagent_name: str | None = None,
         timeout: float | None = gpt_settings.delegate_task_timeout,
         **kwargs: Unpack[AdditionalOptions],
     ) -> dict[str, str]:
+        """Delegate one task to a sub-agent running a chosen provider/model.
+
+        The model target is selected exclusively through ``provider_and_model``
+        ("provider/model_name", case-insensitive, split on the first "/").
+        Usage examples: provider_and_model="Melious/glm-5.3-flash",
+        provider_and_model="OpenAI/gpt-6-luna",
+        provider_and_model="Gemini/models/gemini-3.8-flash".
+        """
         user_id = kwargs.get("user_id")
         if not user_id:
             raise ToolException("This function requires user_id to be automatically provided.")
 
-        if model_name and not provider_name:
-            raise ToolException("If you specify a model_name, you must also specify a provider_name.")
-
-        if provider_name and not model_name:
-            raise ToolException("If you specify a provider_name, you must also specify a model_name.")
-
         caller_model = kwargs.get("caller_model", "unknown model")
         caller_provider = kwargs["caller_provider"]
 
-        if model_name:
-            assert isinstance(provider_name, str)
-            available_models: list[ModelChangeSchema] = await get_models_available_to_user(user_id=user_id)
+        if provider_name or model_name:
+            # The legacy pair is removed from the schema on purpose: an
+            # explicit rejection keeps hallucinated legacy calls visible
+            # instead of silently redirecting them to the merged parameter.
+            raise ToolException(
+                "provider_name and model_name are no longer supported. Use the single "
+                "provider_and_model parameter in 'provider/model_name' format, "
+                "i.e. 'OpenAI/gpt-5.2'."
+            )
 
-            model_setups = [
-                model for model in available_models if model.name == model_name and model.provider == provider_name
-            ]
-            if not model_setups:
-                model_provider_map = (f"{model.name} ({model.provider})" for model in available_models)
+        if provider_and_model:
+            available_models: list[ModelChangeSchema] = await get_models_available_to_user(user_id=user_id)
+            if not available_models:
+                # An empty list means every provider key is missing or invalid,
+                # so no session for the user could even exist in practice. The
+                # fix belongs to the user's configuration, not to the model.
                 raise ToolException(
-                    f"Model name <-> Provider name mismatch. Please check your model name and provider name."
-                    f"Available models: {', '.join(model_provider_map)}"
+                    "No models are currently available for delegation. Ask the user to check "
+                    "that at least one provider API key is configured and valid."
                 )
+            combos = ", ".join(f"{model.provider}/{model.name}" for model in available_models)
+
+            raw = provider_and_model.strip()
+            provider_raw, sep, model_raw = raw.partition("/")
+            if not sep or not provider_raw.strip() or not model_raw.strip():
+                raise ToolException(
+                    "provider_and_model must be in 'provider/model_name' format, i.e. 'OpenAI/gpt-5.2'. "
+                    f"Available combinations: {combos}"
+                )
+            target_provider = provider_raw.strip()
+            target_model = model_raw.strip()
+
+            matches = [
+                model
+                for model in available_models
+                if model.provider.casefold() == target_provider.casefold()
+                and model.name.casefold() == target_model.casefold()
+            ]
+            if not matches:
+                raise ToolException(
+                    "Unknown provider/model combination. Matching is case-insensitive. "
+                    f"Available combinations: {combos}"
+                )
+            provider_name = matches[0].provider
+            model_name = matches[0].name
         else:
-            model_name = caller_model
             provider_name = caller_provider
+            model_name = caller_model
 
         logger.log("DELEGATE", f"[{caller_model}] Delegating a task to {model_name}: {prompt}")
 
