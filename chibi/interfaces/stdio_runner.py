@@ -1027,18 +1027,14 @@ class StdioRunner:
             payload: The attachment frame body.
         """
         try:
-            task = asyncio.get_running_loop().create_task(
-                self._emit_attachment_frame(thread_id, request_id, payload)
-            )
+            task = asyncio.get_running_loop().create_task(self._emit_attachment_frame(thread_id, request_id, payload))
         except RuntimeError:
             logger.debug("No running loop for an attachment frame on thread {}", thread_id)
             return
         self._attachment_emissions.add(task)
         task.add_done_callback(self._attachment_emissions.discard)
 
-    async def _emit_attachment_frame(
-        self, thread_id: int, request_id: str | None, payload: dict[str, Any]
-    ) -> None:
+    async def _emit_attachment_frame(self, thread_id: int, request_id: str | None, payload: dict[str, Any]) -> None:
         """Write one ``attachment`` frame to stdout.
 
         The frame is a non-terminal, thread-scoped live-push notification:
@@ -1457,9 +1453,7 @@ class StdioRunner:
         raw_attachments = message.get("attachments")
         if raw_attachments is not None:
             if not isinstance(raw_attachments, list) or not all(isinstance(item, dict) for item in raw_attachments):
-                await self._error(
-                    "malformed_request", "attachments must be a list of attachment objects.", request_id
-                )
+                await self._error("malformed_request", "attachments must be a list of attachment objects.", request_id)
                 return
             try:
                 ensure_attachments_capacity(None, len(raw_attachments))
@@ -1790,9 +1784,7 @@ class StdioRunner:
                 )
             else:
                 try:
-                    entries = await _get_thread_attachments(
-                        storage_id=IDE_STORAGE_ID, thread_id=message["thread_id"]
-                    )
+                    entries = await _get_thread_attachments(storage_id=IDE_STORAGE_ID, thread_id=message["thread_id"])
                 except Exception:
                     logger.exception("Failed to collect attachments for thread {}", message["thread_id"])
                     await self._error(

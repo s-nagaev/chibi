@@ -9,6 +9,7 @@ validation and the legacy fallback of ``send_images``.
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -39,6 +40,17 @@ READY_FRAME: dict[str, Any] = {
 }
 
 MEDIA_CAPABILITIES = {"background_messages": True, "media": True}
+
+
+@pytest.fixture(autouse=True)
+def _clean_stdio_attachment_emitter() -> Iterator[None]:
+    """Reset the module-level stdio attachment emitter after each test.
+
+    Media-capable runner initialization registers a global scheduler
+    attachment emitter; leaving it set leaks into other test modules.
+    """
+    yield
+    clear_stdio_attachment_emitter()
 
 
 class OutputRecorder:
@@ -121,9 +133,7 @@ async def wait_for_result(output: list[dict[str, Any]], request_id: str, timeout
 
     deadline = asyncio.get_running_loop().time() + timeout
     while asyncio.get_running_loop().time() < deadline:
-        if any(
-            frame.get("type") == "result" and frame.get("request_id") == request_id for frame in output
-        ):
+        if any(frame.get("type") == "result" and frame.get("request_id") == request_id for frame in output):
             return
         await asyncio.sleep(0.02)
     raise AssertionError(f"Result frame for request {request_id} was not produced")
@@ -428,9 +438,7 @@ async def test_get_attachments_validates_thread_id() -> None:
     assert errors[0]["code"] == "malformed_request"
 
 
-async def test_get_thread_attachments_redis_roundtrip(
-    attachment_dirs: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_get_thread_attachments_redis_roundtrip(attachment_dirs: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Attachments persisted on messages are collected through real storage."""
     fake = FakeAsyncRedis()
 
@@ -450,11 +458,8 @@ async def test_get_thread_attachments_redis_roundtrip(
         media_meta = AttachmentMeta(
             path="/data/media/a/c.mp3", filename="song.mp3", mime_type="audio/mpeg", size=20, kind="audio"
         )
-        await storage.add_message(
-            user=user,
-            message=Message(role="user", content="look", attachments=[upload_meta]),
-            thread_id=42,
-        )
+        user_message = Message(role="user", content="look", attachments=[upload_meta])
+        await storage.add_message(user=user, message=user_message, thread_id=42)
         await storage.add_message(
             user=user,
             message=Message(role="assistant", content="done", attachments=[media_meta]),
@@ -466,7 +471,7 @@ async def test_get_thread_attachments_redis_roundtrip(
             storage, storage_id=IDE_STORAGE_ID, thread_id=42
         )
         assert len(result) == 2
-        assert result[0]["message_id"] == result[0]["message_id"]  # ids are ints from storage
+        assert result[0]["message_id"] == user_message.id  # ids are ints from storage
         assert result[0]["role"] == "user"
         assert result[0]["kind"] == "image"
         assert result[0]["payload"] == "/data/uploads/a/b.png"
@@ -495,9 +500,7 @@ async def test_request_uploads_validated_and_renamed(attachment_dirs: Path) -> N
             instance,
             "req-up",
             42,
-            attachments=[
-                {"path": str(original), "filename": "report.pdf", "mime_type": "application/pdf", "size": 13}
-            ],
+            attachments=[{"path": str(original), "filename": "report.pdf", "mime_type": "application/pdf", "size": 13}],
         )
         await wait_for_result(output, "req-up")
 
@@ -631,9 +634,7 @@ def test_attachment_frame_payload_is_json_serializable() -> None:
     """The attachment frame body survives a JSONL round trip."""
     from chibi.interfaces.attachment_delivery import attachment_frame_payload
 
-    meta = AttachmentMeta(
-        path="/data/media/a/x.mp4", filename="clip.mp4", mime_type="video/mp4", size=5, kind="video"
-    )
+    meta = AttachmentMeta(path="/data/media/a/x.mp4", filename="clip.mp4", mime_type="video/mp4", size=5, kind="video")
     payload = attachment_frame_payload(meta, caption="hello")
     encoded = json.dumps(payload)
     decoded = json.loads(encoded)

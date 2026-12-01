@@ -252,9 +252,7 @@ class AttachmentDeliveryMixin:
             filename: The display filename for the audio.
             **kwargs: Additional transport-specific arguments.
         """
-        await self._deliver_media(
-            audio, filename=filename or title, mime_type=None, kind="audio", caption=caption
-        )
+        await self._deliver_media(audio, filename=filename or title, mime_type=None, kind="audio", caption=caption)
 
     async def send_video(
         self,
@@ -281,9 +279,7 @@ class AttachmentDeliveryMixin:
             filename: The display filename for the video.
             **kwargs: Additional transport-specific arguments.
         """
-        await self._deliver_media(
-            video, filename=filename or title, mime_type=None, kind="video", caption=caption
-        )
+        await self._deliver_media(video, filename=filename or title, mime_type=None, kind="video", caption=caption)
 
     async def send_images(self, images: list[BytesIO] | list[str], reply: bool = True, **kwargs: Any) -> None:
         """Deliver images through the attachment path.

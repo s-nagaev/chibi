@@ -32,6 +32,7 @@ def monkeypatch_local_data(tmp_path: Any) -> None:
     """
     attachment_storage.application_settings.local_data_path = str(tmp_path)
 
+
 STDIO_PAYLOAD_KWARGS = {
     "user_id": IDE_STORAGE_ID,
     "storage_id": IDE_STORAGE_ID,

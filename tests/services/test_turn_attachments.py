@@ -16,9 +16,7 @@ def make_upload(path: str) -> AttachmentMeta:
     Returns:
         The attachment metadata as produced by the upload validation.
     """
-    return AttachmentMeta(
-        path=path, filename="report.pdf", mime_type="application/pdf", size=13, kind="file"
-    )
+    return AttachmentMeta(path=path, filename="report.pdf", mime_type="application/pdf", size=13, kind="file")
 
 
 def make_media(path: str) -> AttachmentMeta:
@@ -104,6 +102,7 @@ def test_stamp_turn_attachments_does_not_overwrite_existing_uploads() -> None:
 
 def test_stamp_turn_attachments_noop_for_plain_interface() -> None:
     """Interfaces without attachment support (e.g. Telegram) are untouched."""
+
     class PlainInterface:
         """Minimal interface carrying no attachment attributes."""
 

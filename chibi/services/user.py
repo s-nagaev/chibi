@@ -176,9 +176,7 @@ def apply_prompt_attachments(prompt: dict[str, Any], interface: UserInterface) -
         ]
 
 
-def stamp_turn_attachments(
-    interface: UserInterface, new_message_to_llm: Message, new_messages: list[Message]
-) -> None:
+def stamp_turn_attachments(interface: UserInterface, new_message_to_llm: Message, new_messages: list[Message]) -> None:
     """Attach the turn's media metadata to the messages being persisted.
 
     User uploads land on the turn's user message; agent-produced media
@@ -1769,9 +1767,7 @@ async def _reactive_context_recovery(
                 "the provider reported no usage on the retry call; the predicted advisory outcome stands "
                 "unconfirmed."
             )
-        stamp_turn_attachments(
-            interface=interface, new_message_to_llm=new_message_to_llm, new_messages=new_messages
-        )
+        stamp_turn_attachments(interface=interface, new_message_to_llm=new_message_to_llm, new_messages=new_messages)
         await db.add_message(user=user, message=new_message_to_llm, ttl=gpt_settings.messages_ttl, thread_id=thread_id)
         for message in new_messages:
             await db.add_message(user=user, message=message, ttl=gpt_settings.messages_ttl, thread_id=thread_id)

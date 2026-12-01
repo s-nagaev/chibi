@@ -204,7 +204,6 @@ def ensure_attachments_capacity(existing: list[AttachmentMeta] | None, adding: i
         )
 
 
-
 # Fallback MIME types for agent-produced media whose filename carries no
 # usable extension.
 DEFAULT_MEDIA_MIME_TYPES: dict[AttachmentKind, str] = {
@@ -262,9 +261,7 @@ def save_media_file(
     size = len(data)
     cap = MAX_ATTACHMENT_BYTES[kind]
     if size > cap:
-        raise AttachmentValidationError(
-            f"Attachment is too large: {size} bytes exceeds the {kind} cap of {cap} bytes"
-        )
+        raise AttachmentValidationError(f"Attachment is too large: {size} bytes exceeds the {kind} cap of {cap} bytes")
 
     suffix = _safe_suffix(Path(original_name).suffix) if original_name else ""
     directory = ensure_attachment_dir(MEDIA_DIR_NAME, storage_id, thread_id)
