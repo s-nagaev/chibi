@@ -4,10 +4,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## [Unreleased]
 
 ### Added
-- **IDE clients receive `tool_event` frames for subagent tool calls.** A client that declares the `tool_events` capability now sees the same start and end frames around subagent tool calls as around regular ones: `start` carries the tool name and its arguments, `end` carries the success flag and a truncated result preview, and both carry the human-readable subagent name, so two same-name subagents stay distinguishable on the client.
+- **IDE clients receive `tool_event` frames for subagent tool calls.** A client that declares the `tool_events` capability now sees the same start and end frames around subagent tool calls as around regular ones: `start` carries the tool name and its arguments, `end` carries the success flag and a truncated result preview, and both carry the subagent name so the client can attach each tool call to the subagent row it belongs to.
 
 ### Changed
 - **The delegate tool takes the model target as a single `provider/model` string.** The new `provider_and_model` parameter matches case-insensitively and splits on the first slash; the legacy separate `provider_name` and `model_name` parameters are no longer accepted.
@@ -894,6 +894,7 @@ applied.
 - Flake8 and Mypy setups.
 - GitHub Action for linters.
 
+[Unreleased]: https://github.com/s-nagaev/chibi/compare/v1.22.0...HEAD
 [1.21.0]: https://github.com/s-nagaev/chibi/compare/v1.20.1...v1.21.0
 [1.20.1]: https://github.com/s-nagaev/chibi/compare/v1.20.0...v1.20.1
 [1.20.0]: https://github.com/s-nagaev/chibi/compare/v1.19.0...v1.20.0
