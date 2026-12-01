@@ -25,7 +25,13 @@ from chibi.interfaces.scheduler_interface import (
 from chibi.interfaces.stdio_interface import MAX_THREAD_NAME_LENGTH, StdioInterface
 from chibi.models import AttachmentMeta, Message, ModelsUnavailableError
 from chibi.schemas.app import ModelChangeSchema, UsageSchema
-from chibi.services.bot import handle_image_generation, handle_reset, handle_stop, handle_user_prompt
+from chibi.services.bot import (
+    handle_image_generation,
+    handle_reset,
+    handle_stop,
+    handle_upload_vision,
+    handle_user_prompt,
+)
 from chibi.services.events.cwd_events import cwd_tracker
 from chibi.services.events.subagent_events import subagent_tracker
 from chibi.services.events.thread_name_events import thread_name_tracker
@@ -1527,6 +1533,12 @@ class StdioRunner:
                     self._drop_deltas(request_id)
                     await self._error(interface.error_code, interface.error_message or "Request failed.", request_id)
                     return
+            # Describe-then-reference vision for image uploads (the Telegram
+            # photo-branch mirror): the caption JSON is staged on the
+            # interface before the turn runs. Describe failures degrade
+            # silently inside the helper, so this never fails the request.
+            if uploaded_attachments:
+                await handle_upload_vision(interface=interface, attachments=uploaded_attachments, prompt=prompt)
             if prompt.startswith("/"):
                 parts = prompt.split(maxsplit=1)
                 command, args = parts[0].lower(), parts[1] if len(parts) > 1 else ""

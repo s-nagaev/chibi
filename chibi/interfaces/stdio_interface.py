@@ -60,6 +60,7 @@ class StdioInterface(AttachmentDeliveryMixin, UserInterface, EditorContextProvid
         self._delta_emit = delta_emit
         self._attachment_emit = attachment_emit
         self._uploaded_attachments: list[AttachmentMeta] | None = None
+        self._caption: str | None = None
         self._closed = False
         self.streaming_enabled = delta_emit is not None
         self.delta_emitted = False
@@ -187,11 +188,21 @@ class StdioInterface(AttachmentDeliveryMixin, UserInterface, EditorContextProvid
         return None
 
     async def get_caption(self) -> str | None:
-        """Return no attachment caption."""
-        return None
+        """Return the caption staged for this request, if any.
+
+        The upload-vision path stages the caption JSON on the interface
+        before the turn runs; ``handle_user_prompt`` forwards it to the
+        prompt builder as the caption turn payload.
+        """
+        return self._caption
 
     def set_caption(self, caption: str) -> None:
-        """Ignore captions, which are not part of the IDE transport."""
+        """Stage a caption for the current request's turn.
+
+        Args:
+            caption: The caption JSON produced by the upload-vision path.
+        """
+        self._caption = caption
 
     async def send_action_typing(self) -> None:
         """Ignore typing indicators on stdio."""
