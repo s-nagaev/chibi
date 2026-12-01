@@ -143,6 +143,67 @@ FORCED_COMPACTION_MARKER = (
 FORCED_COMPACTION_MARKER_DATE_FORMAT = "%Y-%m-%d %H:%M UTC"
 
 
+def apply_prompt_attachments(prompt: dict[str, Any], interface: UserInterface) -> None:
+    """Expose the request's validated user uploads in the prompt context.
+
+    The uploads were validated (and renamed to their backend uuid names) by
+    the stdio runner before the turn started; the structured metadata block
+    travels inside the turn's prompt payload so the agent learns where each
+    uploaded file lives and what it is called. This is the structured
+    ``attachments`` surface: the file contents are never inlined, and the
+    agent reads the files by path with its own tools. Caption-style textual
+    injection is a separate, vision-specific surface handled elsewhere.
+
+    Args:
+        prompt: The turn's prompt payload about to be JSON-serialized into
+            the user message content.
+        interface: The request's user interface, which may carry the
+            validated uploads.
+    """
+    uploads = getattr(interface, "uploaded_attachments", None)
+    # The isinstance guard keeps duck-typed or mock interfaces (and
+    # non-list values) out of the structured block.
+    if isinstance(uploads, list) and uploads:
+        prompt["attachments"] = [
+            {
+                "path": meta.path,
+                "filename": meta.filename,
+                "mime_type": meta.mime_type,
+                "size": meta.size,
+                "kind": meta.kind,
+            }
+            for meta in uploads
+        ]
+
+
+def stamp_turn_attachments(
+    interface: UserInterface, new_message_to_llm: Message, new_messages: list[Message]
+) -> None:
+    """Attach the turn's media metadata to the messages being persisted.
+
+    User uploads land on the turn's user message; agent-produced media
+    (collected by the interface's media ``send_*`` calls) lands on the last
+    assistant message of the turn. The metadata never reaches a provider
+    payload (``Message.attachments`` is stripped from every converter), but
+    it survives in storage for the ``get_attachments`` history command.
+
+    Args:
+        interface: The turn's user interface carrying the collected
+            attachments.
+        new_message_to_llm: The turn's user message about to be persisted.
+        new_messages: The provider-walk messages about to be persisted.
+    """
+    uploads = getattr(interface, "uploaded_attachments", None)
+    if isinstance(uploads, list) and uploads and not new_message_to_llm.attachments:
+        new_message_to_llm.attachments = list(uploads)
+    media = getattr(interface, "media_attachments", None)
+    if isinstance(media, list) and media:
+        for message in reversed(new_messages):
+            if message.role == "assistant":
+                message.attachments = [*(message.attachments or []), *media]
+                break
+
+
 def build_compaction_seed(summary: str, forced: bool = False) -> list[Message]:
     """Build the 2-message compaction seed (question + summary).
 
@@ -1708,6 +1769,9 @@ async def _reactive_context_recovery(
                 "the provider reported no usage on the retry call; the predicted advisory outcome stands "
                 "unconfirmed."
             )
+        stamp_turn_attachments(
+            interface=interface, new_message_to_llm=new_message_to_llm, new_messages=new_messages
+        )
         await db.add_message(user=user, message=new_message_to_llm, ttl=gpt_settings.messages_ttl, thread_id=thread_id)
         for message in new_messages:
             await db.add_message(user=user, message=message, ttl=gpt_settings.messages_ttl, thread_id=thread_id)
@@ -1945,6 +2009,8 @@ async def get_llm_chat_completion_answer(
     if replied_to_message and prompt["type"] in ("user message", "system message"):
         prompt["replied_to_message"] = replied_to_message
 
+    apply_prompt_attachments(prompt=prompt, interface=interface)
+
     if editor_ctx:
         selection = editor_ctx.get("selection")
         editor_context: dict[str, Any] = {
@@ -2036,6 +2102,9 @@ async def get_llm_chat_completion_answer(
                 for message in new_messages:
                     if message.role == "assistant":
                         message.content = strip_ack_sentinel(message.content)
+            stamp_turn_attachments(
+                interface=interface, new_message_to_llm=new_message_to_llm, new_messages=new_messages
+            )
             await db.add_message(
                 user=user, message=new_message_to_llm, ttl=gpt_settings.messages_ttl, thread_id=thread_id
             )

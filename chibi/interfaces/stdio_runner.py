@@ -14,10 +14,16 @@ from openai.types import CompletionUsage
 from chibi.config import application_settings
 from chibi.config.gpt import gpt_settings
 from chibi.constants import IDE_STORAGE_ID, get_model_context_window
-from chibi.exceptions import ConfigurationError, StorageError
-from chibi.interfaces.scheduler_interface import clear_stdio_delivery_emitter, set_stdio_delivery_emitter
+from chibi.exceptions import AttachmentValidationError, ConfigurationError, StorageError
+from chibi.interfaces.attachment_delivery import attachment_frame_payload
+from chibi.interfaces.scheduler_interface import (
+    clear_stdio_attachment_emitter,
+    clear_stdio_delivery_emitter,
+    set_stdio_attachment_emitter,
+    set_stdio_delivery_emitter,
+)
 from chibi.interfaces.stdio_interface import MAX_THREAD_NAME_LENGTH, StdioInterface
-from chibi.models import Message, ModelsUnavailableError
+from chibi.models import AttachmentMeta, Message, ModelsUnavailableError
 from chibi.schemas.app import ModelChangeSchema, UsageSchema
 from chibi.services.bot import handle_image_generation, handle_reset, handle_stop, handle_user_prompt
 from chibi.services.events.cwd_events import cwd_tracker
@@ -37,6 +43,7 @@ from chibi.services.user import (
     set_active_model,
 )
 from chibi.storage.abstract import Database
+from chibi.storage.attachments import ensure_attachments_capacity, validate_upload
 from chibi.storage.database import inject_database
 
 PROTOCOL_VERSION = 1
@@ -237,6 +244,33 @@ async def _get_thread_messages(db: Database, storage_id: int, thread_id: int) ->
 
 
 @inject_database
+async def _get_thread_attachments(db: Database, storage_id: int, thread_id: int) -> list[dict[str, Any]]:
+    """Collect the attachment metadata persisted on a thread's messages.
+
+    Args:
+        db: Database instance injected by :func:`chibi.storage.database.inject_database`.
+        storage_id: The storage identity owning the thread.
+        thread_id: The thread whose attachments should be returned.
+
+    Returns:
+        One flat wire entry per persisted attachment, each carrying the
+        owning ``message_id`` and ``role``; empty for threads without
+        attachments.
+    """
+    user = await db.get_or_create_user(user_id=storage_id)
+    messages = await db.get_conversation_messages(user=user, thread_id=thread_id)
+    entries: list[dict[str, Any]] = []
+    for message in messages:
+        if not message.attachments:
+            continue
+        for meta in message.attachments:
+            entry = {"message_id": message.id, "role": message.role}
+            entry.update(attachment_frame_payload(meta))
+            entries.append(entry)
+    return entries
+
+
+@inject_database
 async def _get_thread_cwd(db: Database, storage_id: int, thread_id: int) -> str:
     """Resolve the effective working directory of one thread.
 
@@ -362,11 +396,13 @@ class StdioRunner:
         self._cwd_updates_enabled = False
         self._thread_renames_enabled = False
         self._streaming_enabled = False
+        self._media_enabled = False
         self._cwd_emitted_threads: set[int] = set()
         self._thread_name_emitted_threads: set[int] = set()
         self._session_threads: set[int] = set()
         self._cwd_emissions: set[asyncio.Task[None]] = set()
         self._thread_name_emissions: set[asyncio.Task[None]] = set()
+        self._attachment_emissions: set[asyncio.Task[None]] = set()
         self._subagent_requests: dict[int, _SubagentRequestState] = {}
         self._subagent_emissions: set[asyncio.Task[None]] = set()
         self._active_requests: dict[int, str] = {}
@@ -977,6 +1013,102 @@ class StdioRunner:
         if self._thread_name_emissions:
             await asyncio.gather(*list(self._thread_name_emissions), return_exceptions=True)
 
+    def _spawn_attachment(self, thread_id: int, request_id: str, payload: dict[str, Any]) -> None:
+        """Schedule one live ``attachment`` frame for fire-and-forget delivery.
+
+        Sink callback supplied to the request's :class:`StdioInterface` when
+        the client declared the ``media`` capability. Emission must never
+        block or serialize media tool execution, so the task is simply left
+        to contend for the stdout lock on its own.
+
+        Args:
+            thread_id: Thread the request runs on.
+            request_id: Identifier of the request producing the media.
+            payload: The attachment frame body.
+        """
+        try:
+            task = asyncio.get_running_loop().create_task(
+                self._emit_attachment_frame(thread_id, request_id, payload)
+            )
+        except RuntimeError:
+            logger.debug("No running loop for an attachment frame on thread {}", thread_id)
+            return
+        self._attachment_emissions.add(task)
+        task.add_done_callback(self._attachment_emissions.discard)
+
+    async def _emit_attachment_frame(
+        self, thread_id: int, request_id: str | None, payload: dict[str, Any]
+    ) -> None:
+        """Write one ``attachment`` frame to stdout.
+
+        The frame is a non-terminal, thread-scoped live-push notification:
+        like ``tool_event`` it carries the owning ``request_id`` for
+        interactive turns, which is null for scheduled and background turns
+        (correlation then happens by ``thread_id``). The ``message_id`` is
+        null in v1: the assistant message carrying the attachment metadata
+        is persisted after the turn completes. Emission is gated on the
+        ``media`` capability, so v1 clients that never opted in see zero
+        behavioral change. On a write failure the frame is logged and
+        dropped, mirroring the background message policy.
+
+        Args:
+            thread_id: Thread the media was produced on.
+            request_id: Owning request id, or None for scheduled and
+                background turns.
+            payload: The attachment frame body.
+        """
+        if not self._media_enabled:
+            return
+        frame: dict[str, Any] = {
+            "type": "attachment",
+            "request_id": request_id,
+            "thread_id": thread_id,
+            "message_id": None,
+            **payload,
+        }
+        try:
+            await self._write(frame)
+        except Exception:
+            logger.exception("Failed to deliver an attachment frame for thread {}", thread_id)
+
+    async def _emit_scheduler_attachment(self, thread_id: int, payload: dict[str, Any]) -> None:
+        """Deliver one scheduled-job attachment as an unsolicited frame.
+
+        Session-level delivery sink registered at handshake for
+        :class:`chibi.interfaces.scheduler_interface.StdioSchedulerInterface`
+        when the client declared the ``media`` capability. The frame mirrors
+        the background-message machinery: capability-gated (the registration
+        already implies ``media``), gated on ``background_messages`` like
+        every other unsolicited frame, skipped for threads unknown to the
+        current session (stale-thread policy), and serialized on the stdout
+        lock. The ``request_id`` is null: a scheduled job runs outside any
+        request context. The job itself still ran; the media is persisted on
+        the turn's message either way.
+
+        Args:
+            thread_id: Payload thread the job is bound to.
+            payload: The attachment frame body.
+        """
+        if not self._background_messages_enabled:
+            logger.debug(
+                "Dropping scheduled job attachment for thread {}: client did not declare background_messages",
+                thread_id,
+            )
+            return
+        if thread_id not in self._session_threads:
+            logger.info(
+                "Skipping scheduled job attachment delivery for thread {}: "
+                "the thread does not exist in the current session.",
+                thread_id,
+            )
+            return
+        await self._emit_attachment_frame(thread_id, None, payload)
+
+    async def drain_attachments(self) -> None:
+        """Wait until every in-flight attachment emission task has finished."""
+        if self._attachment_emissions:
+            await asyncio.gather(*list(self._attachment_emissions), return_exceptions=True)
+
     async def _emit_models_result(self, request_id: str, thread_id: int) -> None:
         """Write one ``models_result`` frame answering a ``models`` request.
 
@@ -1316,6 +1448,41 @@ class StdioRunner:
         request_id = message["request_id"]
         thread_id = message["thread_id"]
         prompt = message["prompt"].strip()
+        # User uploads are untrusted input: every supplied path is validated
+        # (canonicalized, uploads-root prefix assert, symlink rejection, size
+        # and mime caps) and renamed to a backend-minted uuid name before the
+        # turn starts. A rejected upload fails the request before anything
+        # runs.
+        uploaded_attachments: list[AttachmentMeta] | None = None
+        raw_attachments = message.get("attachments")
+        if raw_attachments is not None:
+            if not isinstance(raw_attachments, list) or not all(isinstance(item, dict) for item in raw_attachments):
+                await self._error(
+                    "malformed_request", "attachments must be a list of attachment objects.", request_id
+                )
+                return
+            try:
+                ensure_attachments_capacity(None, len(raw_attachments))
+                uploaded_attachments = [
+                    validate_upload(
+                        path=item["path"],
+                        storage_id=str(IDE_STORAGE_ID),
+                        thread_id=thread_id,
+                        filename=item.get("filename"),
+                        mime_type=item.get("mime_type"),
+                    )
+                    for item in raw_attachments
+                ]
+            except AttachmentValidationError as exc:
+                await self._error("invalid_argument", f"Attachment rejected: {exc}", request_id)
+                return
+            except (KeyError, TypeError) as exc:
+                await self._error(
+                    "malformed_request",
+                    f"Each attachment requires a string path: {exc}",
+                    request_id,
+                )
+                return
         # The thread has been seen in this session: scheduler jobs bound to it
         # are deliverable (stale-thread policy in _emit_scheduler_message).
         self._session_threads.add(thread_id)
@@ -1325,9 +1492,19 @@ class StdioRunner:
         if self._streaming_enabled:
             self._delta_requests[request_id] = thread_id
             delta_emit = functools.partial(self._emit_delta, request_id, thread_id)
+        attachment_emit = None
+        if self._media_enabled:
+            attachment_emit = functools.partial(self._spawn_attachment, thread_id, request_id)
         interface = StdioInterface(
-            thread_id, prompt, message, responses.append, background_emit=background_emit, delta_emit=delta_emit
+            thread_id,
+            prompt,
+            message,
+            responses.append,
+            background_emit=background_emit,
+            delta_emit=delta_emit,
+            attachment_emit=attachment_emit,
         )
+        interface.uploaded_attachments = uploaded_attachments
         self.begin_request(thread_id, request_id)
         await self._write({"type": "status", "request_id": request_id, "state": "running"})
         if self._cwd_updates_enabled and thread_id not in self._cwd_emitted_threads:
@@ -1422,6 +1599,7 @@ class StdioRunner:
                 await self.drain_subagent_events()
                 await self.drain_cwd_updates()
                 await self.drain_thread_name_events()
+                await self.drain_attachments()
                 await self.drain_deltas()
             self._drop_deltas(request_id)
             self.seal_request(thread_id, request_id)
@@ -1526,11 +1704,18 @@ class StdioRunner:
                 self._streaming_enabled = capabilities.get("streaming") is True
                 if self._streaming_enabled:
                     logger.debug("client declared the streaming capability")
+                self._media_enabled = capabilities.get("media") is True
+                if self._media_enabled:
+                    logger.debug("client declared the media capability")
                 # Session-level scheduler delivery sink: registered at handshake
                 # so fired scheduler jobs (self/notify/failure) can reach this
                 # client as message frames outside any request context. The
                 # emitter itself enforces the background_messages capability.
                 set_stdio_delivery_emitter(self._emit_scheduler_message)
+                # Attachment delivery for scheduled turns rides the same
+                # session-level machinery; registered only when the client
+                # declared the media capability.
+                set_stdio_attachment_emitter(self._emit_scheduler_attachment if self._media_enabled else None)
                 logger.info(
                     "client_handshake name={} version={} protocol_version={}",
                     self.client_name or "<unknown>",
@@ -1543,7 +1728,7 @@ class StdioRunner:
                         "type": "ready",
                         "protocol_version": PROTOCOL_VERSION,
                         "server": {"name": "chibi", "version": "1.0.0"},
-                        "capabilities": {"commands": COMMANDS, "models": True},
+                        "capabilities": {"commands": COMMANDS, "models": True, "media": True},
                     }
                 )
         elif message_type == "request":
@@ -1591,6 +1776,39 @@ class StdioRunner:
                 await self._error("malformed_request", "get_cwd requires a non-negative integer thread_id.", request_id)
             else:
                 await self._emit_cwd_update(message["thread_id"])
+        elif message_type == "get_attachments":
+            if not self._initialized:
+                await self._error("not_initialized", "Not initialized.", request_id)
+            elif not self._media_enabled:
+                # Clients that never opted in get the same treatment as any
+                # other unknown frame: old backends reject it, so a paired
+                # old client must not expect an answer either.
+                await self._error("unknown_message", f"Unknown message type: {message_type}.", request_id)
+            elif not isinstance(message.get("thread_id"), int) or message["thread_id"] < 0:
+                await self._error(
+                    "malformed_request", "get_attachments requires a non-negative integer thread_id.", request_id
+                )
+            else:
+                try:
+                    entries = await _get_thread_attachments(
+                        storage_id=IDE_STORAGE_ID, thread_id=message["thread_id"]
+                    )
+                except Exception:
+                    logger.exception("Failed to collect attachments for thread {}", message["thread_id"])
+                    await self._error(
+                        "request_failed",
+                        "The attachment history is not available right now.",
+                        request_id,
+                    )
+                    return
+                await self._write(
+                    {
+                        "type": "attachments_result",
+                        "request_id": request_id,
+                        "thread_id": message["thread_id"],
+                        "attachments": entries,
+                    }
+                )
         elif message_type == "models":
             if not self._initialized:
                 await self._error("not_initialized", "Not initialized.", request_id)
@@ -1667,6 +1885,7 @@ class StdioRunner:
             cwd_tracker.release(self)
             thread_name_tracker.release(self)
             clear_stdio_delivery_emitter()
+            clear_stdio_attachment_emitter()
             await self._shutdown_scheduler()
             await task_manager.shutdown()
         return self.exit_code

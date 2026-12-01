@@ -204,6 +204,82 @@ def ensure_attachments_capacity(existing: list[AttachmentMeta] | None, adding: i
         )
 
 
+
+# Fallback MIME types for agent-produced media whose filename carries no
+# usable extension.
+DEFAULT_MEDIA_MIME_TYPES: dict[AttachmentKind, str] = {
+    "image": "image/png",
+    "audio": "audio/mpeg",
+    "video": "video/mp4",
+    "file": UNKNOWN_MIME_TYPE,
+}
+
+
+def save_media_file(
+    data: bytes,
+    storage_id: str,
+    thread_id: int,
+    filename: str | None = None,
+    mime_type: str | None = None,
+    kind: AttachmentKind = "image",
+) -> AttachmentMeta:
+    """Persist agent-produced media bytes under the media root.
+
+    The bytes are written under ``media/<storage_id>/<thread_id>/`` with a
+    backend-minted uuid name; the caller-supplied filename survives only as
+    sanitized metadata. Unlike :func:`validate_upload` the payload is
+    backend-trusted, so the per-kind MIME allowlist is not enforced here,
+    only the size cap and the directory convention apply.
+
+    Args:
+        data: Raw media bytes to persist.
+        storage_id: Storage owner identifier (a single safe path segment).
+        thread_id: Thread the media belongs to.
+        filename: Display filename hint (``title`` of a track, a URL base
+            name); sanitized and kept as metadata only.
+        mime_type: Known MIME type; guessed from the filename (then from the
+            kind) when omitted.
+        kind: Presentation kind of the media.
+
+    Returns:
+        Metadata pointing at the written file inside the media storage.
+
+    Raises:
+        AttachmentValidationError: On an unsafe storage id or a file larger
+            than the per-kind size cap.
+    """
+    _validate_storage_id(storage_id)
+    original_name = sanitize_filename(filename) if filename else ""
+    if mime_type:
+        resolved_mime = normalize_mime_type(mime_type)
+    elif original_name:
+        resolved_mime = guess_mime_type(original_name)
+    else:
+        resolved_mime = DEFAULT_MEDIA_MIME_TYPES[kind]
+    if not _MIME_PATTERN.match(resolved_mime):
+        resolved_mime = DEFAULT_MEDIA_MIME_TYPES[kind]
+
+    size = len(data)
+    cap = MAX_ATTACHMENT_BYTES[kind]
+    if size > cap:
+        raise AttachmentValidationError(
+            f"Attachment is too large: {size} bytes exceeds the {kind} cap of {cap} bytes"
+        )
+
+    suffix = _safe_suffix(Path(original_name).suffix) if original_name else ""
+    directory = ensure_attachment_dir(MEDIA_DIR_NAME, storage_id, thread_id)
+    target = directory / f"{uuid.uuid4().hex}{suffix}"
+    target.write_bytes(data)
+
+    return AttachmentMeta(
+        path=str(target),
+        filename=original_name or Path(target).name,
+        mime_type=resolved_mime,
+        size=size,
+        kind=kind,
+    )
+
+
 def validate_upload(
     path: str | Path,
     storage_id: str,
