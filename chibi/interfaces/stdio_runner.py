@@ -1302,13 +1302,22 @@ class StdioRunner:
             text = selection.get("text")
             if text is not None and not isinstance(text, str):
                 return False
+        prompt = message.get("prompt")
+        if not isinstance(prompt, str):
+            return False
+        if not prompt.strip():
+            # An empty prompt is valid only for an attachment turn: the files
+            # carry the request (a desktop image-only message mirrors the
+            # caption-less Telegram photo). Shape is re-validated in
+            # _run_request, so a truthy placeholder is enough here.
+            attachments = message.get("attachments")
+            if not (isinstance(attachments, list) and attachments):
+                return False
         return (
             isinstance(message.get("request_id"), str)
             and bool(message["request_id"])
             and isinstance(message.get("thread_id"), int)
             and message["thread_id"] >= 0
-            and isinstance(message.get("prompt"), str)
-            and bool(message["prompt"].strip())
             and isinstance(message.get("workspace_root"), str)
             and isinstance(message.get("active_file"), (str, type(None)))
             and isinstance(message.get("selection"), (dict, type(None)))
@@ -1744,7 +1753,7 @@ class StdioRunner:
                 await self._error("malformed_request", "Missing required request fields.", request_id)
             elif request_id in self._tasks:
                 await self._error("malformed_request", "request_id is already in use.", request_id)
-            elif message["prompt"].strip().split(maxsplit=1)[0].lower() in ("/quit", "/exit"):
+            elif (message["prompt"].strip().split(maxsplit=1) or [""])[0].lower() in ("/quit", "/exit"):
                 await self._write({"type": "status", "request_id": request_id, "state": "running"})
                 await self._write({"type": "result", "request_id": request_id, "content": "Bye!"})
                 self._stopping = True

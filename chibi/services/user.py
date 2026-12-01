@@ -1952,6 +1952,7 @@ async def get_llm_chat_completion_answer(
         and not tool_message
         and not user_caption
         and not scheduler_trigger_text
+        and not getattr(interface, "uploaded_attachments", None)
     ):
         raise ValueError("No prompt data provided")
 
@@ -1987,6 +1988,16 @@ async def get_llm_chat_completion_answer(
             "type": "system message",
             "desc": "user uploaded a file",
             "caption": user_caption,
+            "datetime_now": datetime.datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S %Z%z"),
+        }
+    elif not user_text_message and getattr(interface, "uploaded_attachments", None):
+        # Attachment-only turn with no vision caption (non-image or
+        # undescribed uploads): the files themselves carry the turn through
+        # the structured attachments block injected below.
+        prompt = {
+            "type": "system message",
+            "desc": "user uploaded a file",
+            "caption": json.dumps({"user_caption": "no data", "images": []}),
             "datetime_now": datetime.datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S %Z%z"),
         }
     else:

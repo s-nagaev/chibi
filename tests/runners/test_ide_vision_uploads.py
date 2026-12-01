@@ -294,3 +294,100 @@ async def test_plain_file_upload_skips_vision(attachment_dirs: Path) -> None:
 def test_runner_imports_vision_helper() -> None:
     """The describe-then-reference helper is wired into the runner module."""
     assert stdio_runner_module.handle_upload_vision.__name__ == "handle_upload_vision"
+
+
+async def test_empty_prompt_with_image_upload_is_accepted(attachment_dirs: Path) -> None:
+    """An empty prompt with attachments passes validation and stages the vision caption.
+
+    A desktop image-only message mirrors the caption-less Telegram photo:
+    the files carry the request, the turn runs, and the caption is staged
+    with the no-data marker.
+    """
+    uploads_root = attachment_dirs / "uploads" / str(IDE_STORAGE_ID) / "21"
+    uploads_root.mkdir(parents=True)
+    image = uploads_root / "photo.png"
+    image.write_bytes(b"fake-png")
+
+    instance, output = runner()
+    await instance._handle_message(initialize())
+    captured: list[StdioInterface] = []
+
+    async def grab(interface: StdioInterface) -> None:
+        captured.append(interface)
+
+    with (
+        patch("chibi.interfaces.stdio_runner.handle_user_prompt", side_effect=grab),
+        patch("chibi.services.bot.describe_image", new=AsyncMock(return_value=vision_result())),
+    ):
+        await run_request(
+            instance,
+            "req-image-only",
+            21,
+            prompt="",
+            attachments=[{"path": str(image), "filename": "photo.png", "mime_type": "image/png", "size": 8}],
+        )
+        await wait_for_result(output, "req-image-only")
+
+    assert errors_of(output) == []
+    assert captured, "the turn must be dispatched to handle_user_prompt"
+    meta = captured[0].uploaded_attachments
+    assert meta is not None and len(meta) == 1
+    caption = json.loads(await captured[0].get_caption() or "{}")
+    assert caption["user_caption"] == "no data"
+    assert caption["images"] == [{"filename": "photo.png", "path": meta[0].path, "short_description": "a red square"}]
+
+
+async def test_empty_prompt_with_plain_attachment_is_accepted(attachment_dirs: Path) -> None:
+    """An empty prompt with a non-image attachment still dispatches the turn."""
+    uploads_root = attachment_dirs / "uploads" / str(IDE_STORAGE_ID) / "23"
+    uploads_root.mkdir(parents=True)
+    document = uploads_root / "report.pdf"
+    document.write_bytes(b"%PDF-1.4 fake")
+
+    instance, output = runner()
+    await instance._handle_message(initialize())
+    captured: list[StdioInterface] = []
+
+    async def grab(interface: StdioInterface) -> None:
+        captured.append(interface)
+
+    with (
+        patch("chibi.interfaces.stdio_runner.handle_user_prompt", side_effect=grab),
+        patch("chibi.services.bot.describe_image", new=AsyncMock(return_value=vision_result())),
+    ):
+        await run_request(
+            instance,
+            "req-file-only",
+            23,
+            prompt="",
+            attachments=[{"path": str(document), "filename": "report.pdf", "mime_type": "application/pdf"}],
+        )
+        await wait_for_result(output, "req-file-only")
+
+    assert errors_of(output) == []
+    assert captured, "the turn must be dispatched to handle_user_prompt"
+    assert await captured[0].get_caption() is None
+
+
+async def test_empty_prompt_without_attachments_is_rejected() -> None:
+    """An empty prompt without attachments keeps the malformed_request rejection."""
+    instance, output = runner()
+    await instance._handle_message(initialize())
+
+    await run_request(instance, "req-empty", 25, prompt="")
+
+    errors = errors_of(output)
+    assert [error["code"] for error in errors] == ["malformed_request"]
+    assert not any(frame.get("type") == "result" for frame in output)
+
+
+async def test_empty_prompt_with_empty_attachment_list_is_rejected() -> None:
+    """An empty prompt with an empty attachment list stays malformed."""
+    instance, output = runner()
+    await instance._handle_message(initialize())
+
+    await run_request(instance, "req-empty-list", 27, prompt="", attachments=[])
+
+    errors = errors_of(output)
+    assert [error["code"] for error in errors] == ["malformed_request"]
+    assert not any(frame.get("type") == "result" for frame in output)

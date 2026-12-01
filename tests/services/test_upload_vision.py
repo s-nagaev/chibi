@@ -94,6 +94,7 @@ async def test_eligible_image_is_described_and_caption_staged(tmp_path: Path) ->
         )
 
     describe.assert_awaited_once()
+    assert describe.await_args is not None
     assert describe.await_args.kwargs["image"] == b"png-bytes"
     assert describe.await_args.kwargs["mime_type"] == "image/png"
     caption = json.loads(await interface.get_caption() or "{}")
@@ -310,7 +311,7 @@ async def test_caption_turn_coexists_with_structured_attachments(fake_user: Simp
 
     prompt = await _last_prompt(
         db, fake_user, user_text_message="what is this?", user_caption=caption, interface=interface
-    )  # type: ignore[arg-type]
+    )
 
     assert prompt["type"] == "system message"
     assert prompt["caption"] == caption
@@ -336,3 +337,46 @@ def test_uploads_root_constant_unchanged() -> None:
     """The media reference caps stay untouched by the vision path."""
     assert bot_module.MAX_REFERENCE_IMAGE_BYTES == 10 * 1024 * 1024
     assert attachment_storage.MAX_IMAGE_ATTACHMENT_BYTES == 20 * 1024 * 1024
+
+
+@pytest.mark.asyncio
+async def test_attachment_only_turn_builds_file_upload_prompt(fake_user: SimpleNamespace) -> None:
+    """An empty-prompt attachment turn (no vision caption) still builds a valid prompt.
+
+    A desktop request with attachments but no text and no staged caption
+    (non-image or undescribed uploads) must not hit the "No prompt data
+    provided" guard: the structured attachments block carries the turn.
+    """
+    db = AsyncMock()
+    db.get_or_create_user.return_value = fake_user
+    db.get_conversation_messages.return_value = []
+
+    interface = _PlainInterface()
+    interface.uploaded_attachments = [make_file_meta("/data/uploads/9/report.pdf")]
+
+    prompt = await _last_prompt(db, fake_user, user_text_message="", interface=interface)
+
+    assert prompt["type"] == "system message"
+    assert json.loads(prompt["caption"]) == {"user_caption": "no data", "images": []}
+    assert prompt["attachments"] == [
+        {
+            "path": "/data/uploads/9/report.pdf",
+            "filename": "report.pdf",
+            "mime_type": "application/pdf",
+            "size": 13,
+            "kind": "file",
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_turn_without_any_prompt_data_still_raises(fake_user: SimpleNamespace) -> None:
+    """A turn with no text, no caption and no uploads keeps the ValueError guard."""
+    db = AsyncMock()
+    db.get_or_create_user.return_value = fake_user
+    db.get_conversation_messages.return_value = []
+
+    interface = _PlainInterface()
+
+    with pytest.raises(ValueError, match="No prompt data provided"):
+        await get_llm_chat_completion_answer.__wrapped__(db, 1, user_text_message="", interface=interface)  # type: ignore[arg-type]
