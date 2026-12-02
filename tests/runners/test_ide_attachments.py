@@ -448,7 +448,7 @@ async def test_get_thread_attachments_redis_roundtrip(attachment_dirs: Path, mon
         return instance
 
     monkeypatch.setattr(RedisStorage, "create", classmethod(fake_create), raising=True)
-    storage = await RedisStorage.create("redis://localhost", None, 0)  # type: ignore[misc]
+    storage = await RedisStorage.create("redis://localhost", None, 0)
     try:
         await storage.redis.flushdb()
         user = User(id=IDE_STORAGE_ID)
@@ -467,7 +467,7 @@ async def test_get_thread_attachments_redis_roundtrip(attachment_dirs: Path, mon
         )
         await storage.add_message(user=user, message=Message(role="user", content="no attachments"), thread_id=42)
 
-        result = await stdio_runner_module._get_thread_attachments.__wrapped__(  # type: ignore[attr-defined]
+        result = await stdio_runner_module._get_thread_attachments.__wrapped__(
             storage, storage_id=IDE_STORAGE_ID, thread_id=42
         )
         assert len(result) == 2
