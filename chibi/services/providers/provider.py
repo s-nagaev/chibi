@@ -102,6 +102,7 @@ from chibi.schemas.app import (
 from chibi.services import context_measurement
 from chibi.services.context_note import attach_context_note
 from chibi.services.metrics import MetricsService
+from chibi.services.providers.image_capabilities import ImageGenParams
 from chibi.services.providers.streaming import (
     AckSentinelStreamSession,
     SayAnswerDeltaStreamer,
@@ -574,7 +575,11 @@ class Provider(ABC):
         return False
 
     async def get_images(
-        self, prompt: str, model: str | None, images: list[tuple[bytes, str]] | None = None
+        self,
+        prompt: str,
+        model: str | None,
+        images: list[tuple[bytes, str]] | None = None,
+        image_params: ImageGenParams | None = None,
     ) -> list[str] | list[BytesIO]:
         """Generate images from a text prompt.
 
@@ -583,6 +588,8 @@ class Provider(ABC):
             model: Image model name, or None for the provider's default image model.
             images: Optional image input as (bytes, mime type) tuples for
                 image-to-image generation.
+            image_params: Optional per-call quality/resolution/aspect overrides.
+                None keeps the current global-default behavior.
 
         Returns:
             List of image URLs or BytesIO objects with image data.
@@ -1462,7 +1469,11 @@ class OpenAIFriendlyProvider(Provider, Generic[P, R]):
         )
 
     async def get_images(
-        self, prompt: str, model: str | None = None, images: list[tuple[bytes, str]] | None = None
+        self,
+        prompt: str,
+        model: str | None = None,
+        images: list[tuple[bytes, str]] | None = None,
+        image_params: ImageGenParams | None = None,
     ) -> list[str] | list[BytesIO]:
         """Generate images from a text prompt.
 
@@ -1471,6 +1482,8 @@ class OpenAIFriendlyProvider(Provider, Generic[P, R]):
             model: Image model name. Defaults to the provider's default image model.
             images: Optional image input as (bytes, mime type) tuples. Not supported
                 by this base implementation.
+            image_params: Optional per-call quality/resolution/aspect overrides.
+                None keeps the current global-default behavior.
 
         Returns:
             List of image URLs or BytesIO objects with image data.

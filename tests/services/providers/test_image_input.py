@@ -14,6 +14,7 @@ from chibi.config import gpt_settings
 from chibi.exceptions import ServiceResponseError
 from chibi.schemas.app import ModelChangeSchema
 from chibi.services.providers.gemini_native import Gemini
+from chibi.services.providers.image_capabilities import ImageGenParams
 from chibi.services.providers.openai import OpenAI
 from chibi.services.providers.provider import OpenAIFriendlyProvider
 from chibi.services.user import generate_image
@@ -324,7 +325,9 @@ async def test_user_generate_image_passes_images_to_provider() -> None:
         images=images,
     )
 
-    provider.get_images.assert_awaited_once_with(prompt="a cat", model="gpt-image-2", images=images)
+    provider.get_images.assert_awaited_once_with(
+        prompt="a cat", model="gpt-image-2", images=images, image_params=ImageGenParams()
+    )
     assert result == ["https://example.com/result.png"]
 
 

@@ -2334,6 +2334,9 @@ async def generate_image(
     model: str | None = None,
     provider_name: str | None = None,
     images: list[tuple[bytes, str]] | None = None,
+    quality: str | None = None,
+    resolution: str | None = None,
+    aspect_ratio: str | None = None,
 ) -> list[str] | list[BytesIO]:
     """Generate images via the user's selected or active image provider.
 
@@ -2347,6 +2350,12 @@ async def generate_image(
             active image provider is used together with its active model.
         images: Optional reference images as (bytes, mime type) tuples for
             models with image-to-image support.
+        quality: Optional per-call quality override. Omitted means the global
+            default.
+        resolution: Optional per-call resolution override (tier or WxH string).
+            Omitted means the global default.
+        aspect_ratio: Optional per-call aspect ratio override. Omitted means
+            the global default.
 
     Returns:
         List of image URLs, or list of BytesIO objects with image data,
@@ -2391,7 +2400,10 @@ async def generate_image(
             ),
         )
 
-    result = await provider.get_images(prompt=prompt, model=selected_model, images=images)
+    from chibi.services.providers.image_capabilities import ImageGenParams  # Circular import avoidance
+
+    image_params = ImageGenParams(quality=quality, resolution=resolution, aspect=aspect_ratio)
+    result = await provider.get_images(prompt=prompt, model=selected_model, images=images, image_params=image_params)
     if interface.user_id not in gpt_settings.image_generations_whitelist:
         await db.count_image(interface.user_id)
     return result

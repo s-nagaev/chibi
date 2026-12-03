@@ -12,6 +12,7 @@ from loguru import logger
 from chibi.config import gpt_settings
 from chibi.exceptions import NoModelSelectedError, NoResponseError, ServiceResponseError
 from chibi.schemas.app import ModelChangeSchema, VideoResult
+from chibi.services.providers.image_capabilities import ImageGenParams
 from chibi.services.providers.provider import OpenAIFriendlyProvider, download_media
 
 dashscope.base_http_api_url = "https://dashscope-intl.aliyuncs.com/api/v1"
@@ -42,7 +43,11 @@ class Alibaba(OpenAIFriendlyProvider):
         return choice.message.content[0].get("image")
 
     async def get_images(
-        self, prompt: str, model: str | None = None, images: list[tuple[bytes, str]] | None = None
+        self,
+        prompt: str,
+        model: str | None = None,
+        images: list[tuple[bytes, str]] | None = None,
+        image_params: ImageGenParams | None = None,
     ) -> list[str]:
         """Generate images from a text prompt.
 
@@ -51,6 +56,8 @@ class Alibaba(OpenAIFriendlyProvider):
             model: Image model name. Defaults to the provider's default image model.
             images: Optional image input as (bytes, mime type) tuples. Not supported
                 by this provider.
+            image_params: Optional per-call quality/resolution/aspect overrides.
+                None keeps the current global-default behavior.
 
         Returns:
             List of image URLs.

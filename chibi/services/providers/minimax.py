@@ -9,6 +9,7 @@ from loguru import logger
 from chibi.config import gpt_settings
 from chibi.exceptions import NoApiKeyProvidedError, NoModelSelectedError, NoResponseError, ServiceResponseError
 from chibi.schemas.app import ModelChangeSchema, VideoResult
+from chibi.services.providers.image_capabilities import ImageGenParams
 from chibi.services.providers.provider import AnthropicFriendlyProvider, download_media
 
 
@@ -139,7 +140,11 @@ class Minimax(AnthropicFriendlyProvider):
         return bytes.fromhex(response_data["audio"])
 
     async def get_images(
-        self, prompt: str, model: str | None = None, images: list[tuple[bytes, str]] | None = None
+        self,
+        prompt: str,
+        model: str | None = None,
+        images: list[tuple[bytes, str]] | None = None,
+        image_params: ImageGenParams | None = None,
     ) -> list[str]:
         """Generate images from a text prompt.
 
@@ -148,6 +153,8 @@ class Minimax(AnthropicFriendlyProvider):
             model: Image model name. Defaults to the provider's default image model.
             images: Optional image input as (bytes, mime type) tuples. Not supported
                 by this provider.
+            image_params: Optional per-call quality/resolution/aspect overrides.
+                None keeps the current global-default behavior.
 
         Returns:
             List of image URLs.

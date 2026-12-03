@@ -885,3 +885,21 @@ def get_capability(provider: str, model: str) -> ImageCapability | None:
         if pattern.search(name):
             return capability
     return None
+
+
+TOOL_QUALITY_OPTIONS = tuple(quality.value for quality in QualityLevel)
+TOOL_ASPECT_OPTIONS = tuple(sorted(set(GEMINI_ASPECTS_EXTENDED) | set(GROK_ASPECTS)))
+
+
+@dataclass(frozen=True)
+class ImageGenParams:
+    """Raw per-call image parameters as requested at the tool layer.
+
+    Values are tool-level and unnormalized: providers resolve them against their
+    capability entry via :func:`resolve_image_params`. ``None`` fields mean "use
+    the global default".
+    """
+
+    quality: str | None = None
+    resolution: str | None = None
+    aspect: str | None = None

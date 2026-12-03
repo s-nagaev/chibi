@@ -25,6 +25,7 @@ from chibi.schemas.app import ChatResponseSchema, UsageSchema, VisionResultSchem
 from chibi.services import context_measurement
 from chibi.services.context_note import attach_context_note
 from chibi.services.metrics import MetricsService
+from chibi.services.providers.image_capabilities import ImageGenParams
 from chibi.services.providers.provider import OpenAIFriendlyProvider
 from chibi.services.providers.streaming import (
     AckSentinelStreamSession,
@@ -203,7 +204,11 @@ class OpenAI(OpenAIFriendlyProvider):
         return model.removeprefix("models/").startswith("gpt-image")
 
     async def get_images(
-        self, prompt: str, model: str | None = None, images: list[tuple[bytes, str]] | None = None
+        self,
+        prompt: str,
+        model: str | None = None,
+        images: list[tuple[bytes, str]] | None = None,
+        image_params: ImageGenParams | None = None,
     ) -> list[str] | list[BytesIO]:
         """Generate images from a text prompt and optional reference images.
 
@@ -212,6 +217,8 @@ class OpenAI(OpenAIFriendlyProvider):
             model: Image model name. Defaults to the provider's default image model.
             images: Optional reference images as (bytes, mime type) tuples. Supported
                 by ``gpt-image-*`` models only.
+            image_params: Optional per-call quality/resolution/aspect overrides.
+                None keeps the current global-default behavior.
 
         Returns:
             List of image URLs or BytesIO objects with image data.

@@ -63,6 +63,7 @@ from chibi.schemas.app import ChatResponseSchema, ModelChangeSchema, ModeratorsA
 from chibi.services import context_measurement
 from chibi.services.context_note import attach_context_note
 from chibi.services.metrics import MetricsService
+from chibi.services.providers.image_capabilities import ImageGenParams
 from chibi.services.providers.provider import RestApiFriendlyProvider
 from chibi.services.providers.streaming import (
     AckSentinelStreamSession,
@@ -1090,7 +1091,11 @@ class Gemini(RestApiFriendlyProvider):
             return ModeratorsAnswer(verdict="declined", reason=answer, status="error")
 
     async def get_images(
-        self, prompt: str, model: str | None = None, images: list[tuple[bytes, str]] | None = None
+        self,
+        prompt: str,
+        model: str | None = None,
+        images: list[tuple[bytes, str]] | None = None,
+        image_params: ImageGenParams | None = None,
     ) -> list[BytesIO]:
         """Generate images from a text prompt and optional reference images.
 
@@ -1099,6 +1104,8 @@ class Gemini(RestApiFriendlyProvider):
             model: Image model name. Defaults to the provider's default image model.
             images: Optional reference images as (bytes, mime type) tuples. Supported
                 by Nano Banana content-creation models only.
+            image_params: Optional per-call quality/resolution/aspect overrides.
+                None keeps the current global-default behavior.
 
         Returns:
             List of BytesIO objects with image data.
