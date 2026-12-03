@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Image generation accepts quality, resolution and aspect ratio per call.** The `generate_image` tool takes optional `quality` (auto/low/medium/high/xhigh/max), `resolution` (a tier such as `1K`, `2K`, `4K` or an explicit `WxH` in pixels) and `aspect_ratio` parameters. Each provider family maps them onto what its API actually supports: unsupported tiers and qualities degrade to the nearest supported value with a warning, explicit sizes are validated and rounded to the model's grid, and aspect ratios snap to the closest supported option. Models the registry does not know keep the global defaults.
 - **IDE clients receive `tool_event` frames for subagent tool calls.** A client that declares the `tool_events` capability now sees the same start and end frames around subagent tool calls as around regular ones: `start` carries the tool name and its arguments, `end` carries the success flag and a truncated result preview, and both carry the subagent name so the client can attach each tool call to the subagent row it belongs to.
 
 ### Changed
