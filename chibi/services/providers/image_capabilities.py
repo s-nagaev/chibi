@@ -20,23 +20,25 @@ from enum import Enum
 
 GEMINI_ASPECTS_BASE = ("1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9")
 GEMINI_ASPECTS_EXTENDED = GEMINI_ASPECTS_BASE + ("1:4", "4:1", "1:8", "8:1")
+# Live xAI docs (docs.grok.com, Nov 2026): the aspect_ratio enum for image
+# generation. "auto" is a valid API value but not a tool-level ratio, so it is
+# not listed; omitting the parameter lets the model pick.
 GROK_ASPECTS = (
     "1:1",
     "2:3",
     "3:2",
     "3:4",
     "4:3",
-    "4:5",
-    "5:4",
     "9:16",
     "16:9",
+    "1:2",
+    "2:1",
+    "9:19.5",
+    "19.5:9",
     "9:20",
     "20:9",
     "21:9",
-    "1:2",
-    "2:1",
-    "1:3",
-    "3:1",
+    "5:2",
 )
 GPT_IMAGE_PRESETS = ((1024, 1024), (1536, 1024), (1024, 1536))
 
@@ -52,6 +54,19 @@ ALIBABA_MIN_SIDE = 512
 ALIBABA_MAX_SIDE = 2048
 ALIBABA_MAX_PIXELS = 4_194_304
 GROK_MAX_SIDE = 2048
+# Zhipu CogView-4-documented size window: each side 512-2048px, divisible by 16,
+# total pixels <= 2^21. Applied conservatively to the whole GLM-Image/CogView
+# family until the glm-image constraints are verified separately.
+ZHIPU_MIN_SIDE = 512
+ZHIPU_MAX_SIDE = 2048
+ZHIPU_MAX_PIXELS = 2_097_152
+ZHIPU_MIN_PIXELS = 262_144  # 512*512: the smallest pair allowed by the side window
+ZHIPU_DEFAULT_IMAGE_SIZE = "1728x960"
+# MiniMax image-01 aspect enum per the launch announcement (16:9, 4:3, 3:2, 2:3,
+# 3:4, 9:16, 21:9) plus the ubiquitous 1:1. Sizes are controlled via aspect_ratio
+# only; the width/height API window is out of scope until verified.
+MINIMAX_IMAGE_ASPECTS = ("1:1", "3:2", "2:3", "3:4", "4:3", "9:16", "16:9", "21:9")
+MINIMAX_DEFAULT_IMAGE_ASPECT = "16:9"
 
 DEFAULT_ASPECT_FIELD = "image_aspect_ratio"
 
@@ -517,6 +532,18 @@ def _combine_aspect_and_tier(
     short_side = _clamp_to_multiple(round(long_side / ratio), capability.side_multiple)
     if capability.min_side is not None:
         short_side = max(short_side, capability.min_side)
+    if capability.max_side is not None and max(long_side, short_side) > capability.max_side:
+        # The derived short side of a portrait ratio can exceed the family's
+        # per-side maximum (e.g. 2K + 9:16 with a 2048px cap). Scale both sides
+        # down together, keeping the ratio and the side multiple.
+        scale = capability.max_side / max(long_side, short_side)
+        scaled_long = _clamp_to_multiple(int(long_side * scale), capability.side_multiple)
+        scaled_short = _clamp_to_multiple(int(short_side * scale), capability.side_multiple)
+        warnings.append(
+            f"Sides {long_side}x{short_side} exceed max side {capability.max_side}px"
+            f" for {capability.family}; scaled to {scaled_long}x{scaled_short}",
+        )
+        long_side, short_side = scaled_long, scaled_short
     width, height = _fit_pixels(
         long_side,
         short_side,
@@ -842,13 +869,25 @@ _REGISTRY: tuple[tuple[re.Pattern[str], str | None, ImageCapability], ...] = (
         accepts_explicit_size=True,
     ),
     _family(
-        "grok-imagine",
-        r"^grok-imagine",
+        "grok-imagine-2.0",
+        # Only grok-imagine-image-2.0 accepts the quality parameter (live xAI
+        # docs, Nov 2026); resolutions are 1k (default) and 2k. 1.5K was removed
+        # from the live enum.
+        r"^grok-imagine(?:-image)?-2\.0",
         "Grok",
         quality_levels=frozenset({QualityLevel.AUTO, QualityLevel.LOW, QualityLevel.MEDIUM}),
         default_quality=QualityLevel.AUTO,
-        resolution_tiers=("1K", "1.5K", "2K"),
-        default_tier="2K",
+        resolution_tiers=("1K", "2K"),
+        default_tier="1K",
+        aspect_ratios=GROK_ASPECTS,
+        max_side=GROK_MAX_SIDE,
+    ),
+    _family(
+        "grok-imagine",
+        r"^grok-imagine",
+        "Grok",
+        resolution_tiers=("1K", "2K"),
+        default_tier="1K",
         aspect_ratios=GROK_ASPECTS,
         max_side=GROK_MAX_SIDE,
     ),
@@ -875,6 +914,32 @@ _REGISTRY: tuple[tuple[re.Pattern[str], str | None, ImageCapability], ...] = (
         aspect_range=(0.5, 2.0),
         combines_aspect_and_tier=True,
         accepts_explicit_size=True,
+    ),
+    _family(
+        # Conservative entry from the current hardcode: the CogView-4-documented
+        # size window is applied, but quality and resolution tiers stay unsupported
+        # until the GLM-Image API capabilities are verified (see the feature
+        # backlog). Only explicit WxH per-call values are honored.
+        "zhipu-image",
+        r"^(glm-image|cogview)",
+        "ZhipuAI",
+        default_size=ZHIPU_DEFAULT_IMAGE_SIZE,
+        min_side=ZHIPU_MIN_SIDE,
+        max_side=ZHIPU_MAX_SIDE,
+        max_pixels=ZHIPU_MAX_PIXELS,
+        min_pixels=ZHIPU_MIN_PIXELS,
+        side_multiple=16,
+        accepts_explicit_size=True,
+    ),
+    _family(
+        # Conservative entry from the current hardcode: aspect_ratio is the only
+        # verified size control for image-01; quality/resolution stay unsupported
+        # until verified (see the feature backlog).
+        "minimax-image",
+        r"^image-01",
+        "Minimax",
+        aspect_ratios=MINIMAX_IMAGE_ASPECTS,
+        default_aspect=MINIMAX_DEFAULT_IMAGE_ASPECT,
     ),
 )
 

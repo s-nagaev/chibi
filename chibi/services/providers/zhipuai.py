@@ -8,7 +8,12 @@ from loguru import logger
 from chibi.config import gpt_settings
 from chibi.exceptions import NoModelSelectedError, NoResponseError, ServiceResponseError
 from chibi.schemas.app import ModelChangeSchema, VideoResult
-from chibi.services.providers.image_capabilities import ImageGenParams
+from chibi.services.providers.image_capabilities import (
+    ZHIPU_DEFAULT_IMAGE_SIZE,
+    ImageGenParams,
+    get_capability,
+    resolve_image_params,
+)
 from chibi.services.providers.provider import OpenAIFriendlyProvider, RestApiFriendlyProvider, download_media
 
 
@@ -78,6 +83,45 @@ class ZhipuAI(OpenAIFriendlyProvider, RestApiFriendlyProvider):
         models.extend(additional_models)
         return models
 
+    def _resolve_image_call_size(self, model: str, image_params: ImageGenParams | None) -> str:
+        """Resolve per-call image parameters into a ``size`` string.
+
+        The zhipu-image capability family is a conservative mapping of the
+        CogView-4-documented size window (each side 512-2048px, divisible by 16,
+        total pixels <= 2^21): only an explicit WxH per-call resolution is
+        honored, quality and resolution tiers are ignored with registry warnings
+        until the GLM-Image API capabilities are verified. ``None`` per-call
+        params keep the current behavior exactly: the registry default size (the
+        historical hardcoded value). Unknown provider/model pairs fall back to
+        the default size with a warning, never raising.
+
+        Args:
+            model: The image model the request targets.
+            image_params: Raw per-call overrides, or ``None`` for global behavior.
+
+        Returns:
+            A ``"WIDTHxHEIGHT"`` size string for the image generation request.
+        """
+        capability = get_capability(self.name, model)
+        default_size = capability.default_size if capability is not None else None
+        if default_size is None:
+            default_size = ZHIPU_DEFAULT_IMAGE_SIZE
+        if image_params is None:
+            return default_size
+        resolved = resolve_image_params(
+            provider=self.name,
+            model=model,
+            quality=image_params.quality,
+            resolution=image_params.resolution,
+            aspect=image_params.aspect,
+            default_size=default_size,
+        )
+        for warning in resolved.warnings:
+            logger.warning(warning)
+        if resolved.width is not None and resolved.height is not None:
+            return f"{resolved.width}x{resolved.height}"
+        return default_size
+
     async def get_images(
         self,
         prompt: str,
@@ -93,7 +137,9 @@ class ZhipuAI(OpenAIFriendlyProvider, RestApiFriendlyProvider):
             images: Optional image input as (bytes, mime type) tuples. Not supported
                 by this provider.
             image_params: Optional per-call quality/resolution/aspect overrides.
-                None keeps the current global-default behavior.
+                None keeps the current global-default behavior; provided values
+                are resolved through the capability registry (see
+                ``_resolve_image_call_size``).
 
         Returns:
             List of image URLs.
@@ -117,7 +163,7 @@ class ZhipuAI(OpenAIFriendlyProvider, RestApiFriendlyProvider):
             data={
                 "model": model,
                 "prompt": prompt,
-                "size": "1728x960",
+                "size": self._resolve_image_call_size(model=model, image_params=image_params),
             },
         )
         response_data = response.json()

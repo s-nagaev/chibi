@@ -125,9 +125,27 @@ class TestGetCapability:
     def test_grok_imagine(self) -> None:
         capability = get_capability("Grok", "grok-imagine-image-quality")
         assert capability is not None
-        assert capability.resolution_tiers == ("1K", "1.5K", "2K")
-        assert len(capability.aspect_ratios) == 16
+        assert capability.family == "grok-imagine"
+        assert capability.resolution_tiers == ("1K", "2K")
+        assert capability.default_tier == "1K"
+        assert len(capability.aspect_ratios) == 15
         assert capability.aspect_ratios == GROK_ASPECTS
+
+    def test_grok_imagine_2_0_quality_family(self) -> None:
+        capability = get_capability("Grok", "grok-imagine-image-2.0")
+        assert capability is not None
+        assert capability.family == "grok-imagine-2.0"
+        assert capability.accepts_quality("low")
+        assert capability.accepts_quality("medium")
+        assert capability.accepts_quality("auto")
+        assert not capability.accepts_quality("high")
+        assert capability.resolution_tiers == ("1K", "2K")
+
+    def test_grok_aspect_enum_matches_live_docs(self) -> None:
+        assert "19.5:9" in GROK_ASPECTS
+        assert "5:2" in GROK_ASPECTS
+        assert "1:3" not in GROK_ASPECTS
+        assert "4:5" not in GROK_ASPECTS
 
     def test_flux_2_any_provider(self) -> None:
         capability = get_capability("Together", "FLUX.2-pro")
@@ -199,9 +217,15 @@ class TestNormalizeQuality:
         assert len(warnings) == 1
 
     def test_grok_limited_set(self) -> None:
-        capability = get_capability("Grok", "grok-imagine-image-quality")
+        capability = get_capability("Grok", "grok-imagine-image-2.0")
         effective, _ = normalize_quality("high", capability)
         assert effective == "medium"
+
+    def test_grok_non_2_0_has_no_quality(self) -> None:
+        capability = get_capability("Grok", "grok-imagine-image-quality")
+        effective, warnings = normalize_quality("high", capability)
+        assert effective is None
+        assert len(warnings) == 1
 
     def test_unknown_capability(self) -> None:
         effective, warnings = normalize_quality("high", None)
@@ -420,7 +444,8 @@ class TestResolveSizeTiers:
     def test_grok_tiers_case_insensitive(self) -> None:
         capability = get_capability("Grok", "grok-imagine-image-quality")
         size = resolve_size(capability, resolution="1.5k")
-        assert size.tier == "1.5K"
+        assert size.tier == "1K"
+        assert any("1.5K" in warning for warning in size.warnings)
 
     def test_grok_aspect_passthrough(self) -> None:
         capability = get_capability("Grok", "grok-imagine-image-quality")
@@ -493,8 +518,82 @@ class TestResolveImageParams:
 
     def test_grok_defaults(self) -> None:
         params = resolve_image_params("Grok", "grok-imagine-image-quality")
-        assert params.tier == "2K"
+        assert params.tier == "1K"
         assert params.aspect == "16:9"
+
+    def test_zhipu_defaults(self) -> None:
+        params = resolve_image_params("ZhipuAI", "glm-image")
+        assert (params.width, params.height) == (1728, 960)
+        assert params.warnings == ()
+
+    def test_zhipu_explicit_size_validated(self) -> None:
+        params = resolve_image_params("ZhipuAI", "glm-image", resolution="1024x1024")
+        assert (params.width, params.height) == (1024, 1024)
+        assert params.warnings == ()
+
+    def test_zhipu_explicit_size_rounded_to_multiple(self) -> None:
+        params = resolve_image_params("ZhipuAI", "cogview-4-250304", resolution="1000x1000")
+        assert params.width is not None and params.height is not None
+        assert params.width % 16 == 0
+        assert params.height % 16 == 0
+        assert any("rounded" in warning for warning in params.warnings)
+
+    def test_zhipu_explicit_size_fitted_into_window(self) -> None:
+        params = resolve_image_params("ZhipuAI", "glm-image", resolution="4000x4000")
+        assert params.width is not None and params.height is not None
+        assert params.width <= 2048 and params.height <= 2048
+        assert params.width * params.height <= 2_097_152
+        assert any("fitted" in warning for warning in params.warnings)
+
+    def test_zhipu_explicit_size_scaled_up_to_minimum(self) -> None:
+        params = resolve_image_params("ZhipuAI", "glm-image", resolution="400x400")
+        assert params.width is not None and params.height is not None
+        assert params.width >= 512 and params.height >= 512
+        assert params.width % 16 == 0
+        assert params.height % 16 == 0
+        assert any("fitted" in warning for warning in params.warnings)
+
+    def test_zhipu_tier_not_supported(self) -> None:
+        params = resolve_image_params("ZhipuAI", "glm-image", resolution="2K")
+        assert params.width is None
+        assert any("2K" in warning for warning in params.warnings)
+
+    def test_zhipu_quality_not_supported(self) -> None:
+        params = resolve_image_params("ZhipuAI", "glm-image", quality="high")
+        assert params.quality is None
+        assert any("quality" in warning.lower() for warning in params.warnings)
+
+    def test_minimax_defaults(self) -> None:
+        params = resolve_image_params("Minimax", "image-01")
+        assert params.aspect == "16:9"
+        assert params.tier is None
+        assert params.quality is None
+        assert params.warnings == ()
+
+    def test_minimax_aspect_passthrough(self) -> None:
+        params = resolve_image_params("Minimax", "image-01", aspect="21:9")
+        assert params.aspect == "21:9"
+        assert params.warnings == ()
+
+    def test_minimax_aspect_closest(self) -> None:
+        params = resolve_image_params("Minimax", "image-01", aspect="5:4")
+        assert params.aspect != "5:4"
+        assert any("closest" in warning for warning in params.warnings)
+
+    def test_minimax_resolution_and_quality_ignored(self) -> None:
+        params = resolve_image_params("Minimax", "image-01", quality="high", resolution="2K")
+        assert params.quality is None
+        assert params.tier is None
+        assert params.aspect == "16:9"
+        assert len(params.warnings) == 2
+
+    def test_alibaba_tier_with_portrait_aspect_scaled_to_max_side(self) -> None:
+        params = resolve_image_params("Alibaba", "qwen-image-plus", resolution="2K", aspect="9:16")
+        assert params.width is not None and params.height is not None
+        assert params.width <= 2048 and params.height <= 2048
+        assert params.width < params.height
+        assert params.width * params.height <= 4_194_304
+        assert any("scaled" in warning for warning in params.warnings)
 
 
 class TestImageCapabilityHelpers:

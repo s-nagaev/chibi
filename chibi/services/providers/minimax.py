@@ -9,7 +9,7 @@ from loguru import logger
 from chibi.config import gpt_settings
 from chibi.exceptions import NoApiKeyProvidedError, NoModelSelectedError, NoResponseError, ServiceResponseError
 from chibi.schemas.app import ModelChangeSchema, VideoResult
-from chibi.services.providers.image_capabilities import ImageGenParams
+from chibi.services.providers.image_capabilities import ImageGenParams, resolve_image_params
 from chibi.services.providers.provider import AnthropicFriendlyProvider, download_media
 
 
@@ -139,6 +139,39 @@ class Minimax(AnthropicFriendlyProvider):
         response_data = response.json()["data"]
         return bytes.fromhex(response_data["audio"])
 
+    def _resolve_image_call_aspect(self, model: str, image_params: ImageGenParams | None) -> str:
+        """Resolve per-call image parameters into an ``aspect_ratio`` value.
+
+        The minimax-image capability family is a conservative mapping of the
+        image-01 documented aspect enum; aspect_ratio is the only size control
+        sent to the API. ``None`` per-call params keep the current behavior
+        exactly: the global ``image_aspect_ratio``. Known families degrade an
+        unsupported per-call aspect to the closest supported value with a
+        warning; an explicitly requested quality or resolution is ignored with a
+        registry warning until the image-01 capabilities are verified. Unknown
+        provider/model pairs fall back to the global aspect with a warning,
+        never raising.
+
+        Args:
+            model: The image model the request targets.
+            image_params: Raw per-call overrides, or ``None`` for global behavior.
+
+        Returns:
+            An aspect ratio string for the image generation request.
+        """
+        if image_params is None:
+            return gpt_settings.image_aspect_ratio
+        resolved = resolve_image_params(
+            provider=self.name,
+            model=model,
+            quality=image_params.quality,
+            resolution=image_params.resolution,
+            aspect=image_params.aspect if image_params.aspect is not None else gpt_settings.image_aspect_ratio,
+        )
+        for warning in resolved.warnings:
+            logger.warning(warning)
+        return resolved.aspect if resolved.aspect is not None else gpt_settings.image_aspect_ratio
+
     async def get_images(
         self,
         prompt: str,
@@ -154,7 +187,9 @@ class Minimax(AnthropicFriendlyProvider):
             images: Optional image input as (bytes, mime type) tuples. Not supported
                 by this provider.
             image_params: Optional per-call quality/resolution/aspect overrides.
-                None keeps the current global-default behavior.
+                None keeps the current global-default behavior; provided values
+                are resolved through the capability registry (see
+                ``_resolve_image_call_aspect``).
 
         Returns:
             List of image URLs.
@@ -176,7 +211,9 @@ class Minimax(AnthropicFriendlyProvider):
             data={
                 "model": model,
                 "prompt": prompt,
-                "aspect_ratio": "16:9",
+                "aspect_ratio": self._resolve_image_call_aspect(
+                    model=model or self.default_image_model, image_params=image_params
+                ),
                 "response_format": "url",
                 "n": gpt_settings.image_n_choices,
                 "prompt_optimizer": True,
