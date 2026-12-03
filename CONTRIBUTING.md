@@ -97,16 +97,13 @@ Have an idea for a new capability?
 
 **Example:**
 ```python
-async def fetch_user_history(
-    user_id: int,
-    limit: int = 100
-) -> list[Message]:
+async def fetch_user_history(user_id: int, limit: int = 100) -> list[Message]:
     """Fetch conversation history for a user.
-    
+
     Args:
         user_id: Telegram user ID
         limit: Maximum number of messages to retrieve
-        
+
     Returns:
         List of Message objects, newest first
     """
@@ -197,21 +194,19 @@ Want to add a new tool for the agent?
 ```python
 from chibi.services.tools.tool import ChibiTool
 
+
 class MyNewTool(ChibiTool):
     register = True
     name = "my_new_tool"
     description = "Does something useful"
     parameters = {
         "type": "object",
-        "properties": {
-            "input": {"type": "string", "description": "Input parameter"}
-        },
-        "required": ["input"]
+        "properties": {"input": {"type": "string", "description": "Input parameter"}},
+        "required": ["input"],
     }
-    
+
     @classmethod
-    async def function(cls, input: str, **kwargs: Unpack[AdditionalOptions]) -> dict[str, Any]:
-        ...
+    async def function(cls, input: str, **kwargs: Unpack[AdditionalOptions]) -> dict[str, Any]: ...
 ```
 
 ## 🧪 Testing

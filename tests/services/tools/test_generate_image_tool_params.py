@@ -1,6 +1,6 @@
 """Tests for the per-call quality/resolution/aspect parameters of the generate_image tool."""
 
-from typing import Any
+from typing import Any, cast
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -12,8 +12,8 @@ from chibi.services.providers.tools.media import GenerateImageTool
 PROVIDER_NAME = "Gemini"
 MODEL_NAME = "gemini-3-pro-image"
 
-DEFINITION = GenerateImageTool.definition["function"]
-PROPERTIES = DEFINITION["parameters"]["properties"]
+DEFINITION = cast(dict[str, Any], GenerateImageTool.definition)["function"]
+PROPERTIES = cast(dict[str, Any], DEFINITION["parameters"])["properties"]
 
 
 def test_definition_documents_quality_enum() -> None:
@@ -133,6 +133,7 @@ async def test_unknown_enum_values_pass_through_without_crash(
     result = await _call(mock_interface, quality="ultra", resolution="9999x9999", aspect_ratio="7:11")
 
     assert result == {"detail": "Image was successfully generated and sent to user."}
+    assert threading_mock.await_args is not None
     assert threading_mock.await_args.kwargs["quality"] == "ultra"
     assert threading_mock.await_args.kwargs["resolution"] == "9999x9999"
     assert threading_mock.await_args.kwargs["aspect_ratio"] == "7:11"

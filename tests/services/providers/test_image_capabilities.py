@@ -71,12 +71,14 @@ class TestGetCapability:
         assert capability.family == "gemini-3-pro-image"
         assert capability.resolution_tiers == ("1K", "2K", "4K")
         assert capability.aspect_ratios == GEMINI_ASPECTS_BASE
+        assert capability.aspect_ratios is not None
         assert len(capability.aspect_ratios) == 10
 
     def test_gemini_nano_banana_2_1(self) -> None:
         capability = get_capability("Gemini", "gemini-nano-banana-2.1")
         assert capability is not None
         assert capability.aspect_ratios == GEMINI_ASPECTS_EXTENDED
+        assert capability.aspect_ratios is not None
         assert len(capability.aspect_ratios) == 14
 
     def test_gemini_3_1_flash_image(self) -> None:
@@ -84,6 +86,7 @@ class TestGetCapability:
         assert capability is not None
         assert capability.family == "gemini-3.1-flash-image"
         assert capability.resolution_tiers == ("512px", "1K", "2K", "4K")
+        assert capability.aspect_ratios is not None
         assert len(capability.aspect_ratios) == 14
 
     def test_gemini_3_1_flash_lite_image_1k_only(self) -> None:
@@ -91,6 +94,7 @@ class TestGetCapability:
         assert capability is not None
         assert capability.resolution_tiers == ("1K",)
         assert capability.max_side == 1024
+        assert capability.aspect_ratios is not None
         assert len(capability.aspect_ratios) == 14
 
     def test_gemini_legacy_2_5_flash_image_1k_only(self) -> None:
@@ -128,6 +132,7 @@ class TestGetCapability:
         assert capability.family == "grok-imagine"
         assert capability.resolution_tiers == ("1K", "2K")
         assert capability.default_tier == "1K"
+        assert capability.aspect_ratios is not None
         assert len(capability.aspect_ratios) == 15
         assert capability.aspect_ratios == GROK_ASPECTS
 
@@ -359,12 +364,14 @@ class TestResolveSizeCombinations:
     def test_4k_clamped_to_openai_max_side(self) -> None:
         capability = get_capability("OpenAI", "gpt-image-2")
         size = resolve_size(capability, aspect="16:9", resolution="4K")
+        assert size.width is not None and size.height is not None
         assert max(size.width, size.height) == 3840
         assert (size.width, size.height) == (3840, 2160)
 
     def test_1k_16x9_meets_min_pixels(self) -> None:
         capability = get_capability("OpenAI", "gpt-image-2")
         size = resolve_size(capability, aspect="16:9", resolution="1K")
+        assert size.width is not None and size.height is not None
         assert size.width * size.height >= 655_360
 
     def test_explicit_size_wins_over_aspect(self) -> None:
@@ -376,12 +383,14 @@ class TestResolveSizeCombinations:
     def test_explicit_size_rounded_to_multiple(self) -> None:
         capability = get_capability("OpenAI", "gpt-image-2")
         size = resolve_size(capability, resolution="1000x1000")
+        assert size.width is not None and size.height is not None
         assert size.width % 16 == 0
         assert size.height % 16 == 0
 
     def test_explicit_size_out_of_aspect_range_fitted(self) -> None:
         capability = get_capability("OpenAI", "gpt-image-2")
         size = resolve_size(capability, resolution="3840x640")
+        assert size.width is not None and size.height is not None
         assert size.width * size.height <= 8_294_400
         assert len(size.warnings) >= 1
 
@@ -393,6 +402,7 @@ class TestResolveSizeCombinations:
     def test_flux_min_side_enforced(self) -> None:
         capability = get_capability("Together", "FLUX.2-pro")
         size = resolve_size(capability, aspect="21:9", resolution="1K")
+        assert size.width is not None and size.height is not None
         assert min(size.width, size.height) >= 64
 
     def test_alibaba_default_size(self) -> None:
@@ -403,6 +413,7 @@ class TestResolveSizeCombinations:
     def test_alibaba_aspect_plus_tier(self) -> None:
         capability = get_capability("Alibaba", "qwen-image-plus")
         size = resolve_size(capability, aspect="16:9", resolution="2K")
+        assert size.width is not None and size.height is not None
         assert max(size.width, size.height) <= 2048
         assert size.width * size.height <= 4_194_304
 

@@ -160,9 +160,7 @@ class TestOcrPdfTool:
 
     @patch("chibi.services.providers.tools.ocr_pdf.read_local_file", new_callable=AsyncMock)
     @patch("chibi.services.providers.tools.utils.gpt_settings")
-    async def test_absolute_path_reads_off_the_event_loop(
-        self, mock_gpt_settings, mock_read_local_file, mock_kwargs
-    ):
+    async def test_absolute_path_reads_off_the_event_loop(self, mock_gpt_settings, mock_read_local_file, mock_kwargs):
         """Test that local PDF reads go through the async read_local_file helper."""
         mock_gpt_settings.filesystem_access = True
         mock_read_local_file.return_value = SAMPLE_PDF_BYTES

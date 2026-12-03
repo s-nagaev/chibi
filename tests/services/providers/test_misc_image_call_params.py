@@ -52,6 +52,7 @@ def alibaba_call() -> Iterator[AsyncMock]:
 
 
 def _alibaba_size(call: AsyncMock) -> str:
+    assert call.await_args is not None
     return call.await_args.kwargs["size"]
 
 
@@ -62,6 +63,7 @@ async def test_alibaba_none_params_keep_global_behavior(alibaba_call: AsyncMock)
 
     await provider.get_images(prompt="a cat", model="qwen-image-plus", image_params=None)
 
+    assert alibaba_call.await_args is not None
     kwargs = alibaba_call.await_args.kwargs
     assert _alibaba_size(alibaba_call) == gpt_settings.image_size_alibaba
     assert kwargs["prompt_extend"] is True
@@ -254,6 +256,7 @@ def zhipu_request() -> Iterator[AsyncMock]:
 
 
 def _zhipu_data(request: AsyncMock) -> dict[str, Any]:
+    assert request.await_args is not None
     return request.await_args.kwargs["data"]
 
 
@@ -333,6 +336,7 @@ def minimax_request() -> Iterator[AsyncMock]:
 
 
 def _minimax_data(request: AsyncMock) -> dict[str, Any]:
+    assert request.await_args is not None
     return request.await_args.kwargs["data"]
 
 
