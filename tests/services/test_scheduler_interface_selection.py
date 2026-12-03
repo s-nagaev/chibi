@@ -1,6 +1,8 @@
 """Runner-aware scheduler interface selection and stdio failure delivery."""
 
+from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -11,13 +13,25 @@ from chibi.interfaces.scheduler_interface import (
     SchedulerInterface,
     StdioSchedulerInterface,
     clear_stdio_delivery_emitter,
+    get_stdio_attachment_emitter,
     get_stdio_delivery_emitter,
     set_stdio_delivery_emitter,
 )
 from chibi.schemas.scheduler import AgentJobPayload
 from chibi.services.jobs.agent_task import _build_interface, _notify_failure
+from chibi.storage import attachments as attachment_storage
 
 pytestmark = pytest.mark.asyncio
+
+
+def monkeypatch_local_data(tmp_path: Any) -> None:
+    """Redirect the attachment storage root into a temporary directory.
+
+    Args:
+        tmp_path: Pytest temporary directory to use as the data root.
+    """
+    attachment_storage.application_settings.local_data_path = str(tmp_path)
+
 
 STDIO_PAYLOAD_KWARGS = {
     "user_id": IDE_STORAGE_ID,
@@ -118,20 +132,28 @@ class TestStdioSchedulerInterface:
 
         assert get_stdio_delivery_emitter() is None
 
-    async def test_media_delivery_unsupported(self) -> None:
-        """Media delivery mirrors the Telegram scheduler interface: rejected."""
+    async def test_media_delivery_without_session_records_metadata(self, tmp_path: Any) -> None:
+        """Media delivery no longer raises: it records metadata for recovery.
+
+        Without a connected stdio session (or without the client-declared
+        ``media`` capability) the frames are dropped, but the attachment
+        metadata is recorded on the interface so the turn's message carries
+        it for the ``get_attachments`` history command.
+        """
+        monkeypatch_local_data(tmp_path)
         interface = StdioSchedulerInterface(
             user_id=IDE_STORAGE_ID, storage_id=IDE_STORAGE_ID, chat_id=IDE_STORAGE_ID, thread_id=42
         )
 
-        with pytest.raises(NotImplementedError):
-            await interface.send_document(document=b"doc")
-        with pytest.raises(NotImplementedError):
-            await interface.send_images(images=["a.png"])
-        with pytest.raises(NotImplementedError):
-            await interface.send_audio(audio=b"audio")
-        with pytest.raises(NotImplementedError):
-            await interface.send_video(video=b"video")
+        await interface.send_document(document=b"doc", filename="doc.txt")
+        await interface.send_audio(audio=b"audio", title="sound")
+        await interface.send_video(video=b"video", title="clip")
+
+        assert get_stdio_attachment_emitter() is None
+        assert len(interface.media_attachments) == 3
+        assert {meta.kind for meta in interface.media_attachments} == {"file", "audio", "video"}
+        for meta in interface.media_attachments:
+            assert Path(meta.path).is_file()
 
 
 class TestStdioNotifyFailure:

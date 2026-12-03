@@ -147,6 +147,25 @@ class ToolSchema(BaseModel):
 
 MessageVisibility = Literal["visible", "hidden"]
 
+AttachmentKind = Literal["image", "audio", "video", "file"]
+
+
+class AttachmentMeta(BaseModel):
+    """Metadata for a single media attachment carried by a message.
+
+    The file itself lives in the backend attachment storage; instances hold
+    only where the bytes are and how the client should present them. The
+    metadata never reaches an LLM payload: ``to_openai`` strips it together
+    with the other transport-only fields, and the Anthropic/Google/Mistral
+    converters build their payloads explicitly without it.
+    """
+
+    path: str = Field(description="Absolute path of the attachment file inside the backend attachment storage.")
+    filename: str = Field(description="Original client-supplied filename, sanitized. Kept as metadata only.")
+    mime_type: str = Field(description="MIME type of the attachment.")
+    size: int = Field(description="Attachment file size in bytes.")
+    kind: AttachmentKind = Field(description="Presentation kind: image, audio, video or file.")
+
 
 # Marker written into ``Message.source`` for every message a compaction
 # writes as the new thread history (the emergency seed and the tool-side
@@ -168,6 +187,10 @@ class Message(BaseModel):
     tool_name: str | None = None
     source: str | None = None
     visibility: MessageVisibility = "visible"
+    attachments: list[AttachmentMeta] | None = Field(
+        default=None,
+        description="Media attachment metadata for the message. Never included in provider payloads.",
+    )
 
     @property
     def estimate_tokens(self) -> int:
@@ -178,8 +201,8 @@ class Message(BaseModel):
         if not wrapper_class:
             raise ValueError(f"Role {self.role} seems not supported yet")
 
-        # visibility is platform metadata: it must never reach the API payload.
-        open_ai_message = wrapper_class(**self.model_dump(exclude={"expire_at", "visibility"}))
+        # visibility and attachments are platform metadata: they must never reach the API payload.
+        open_ai_message = wrapper_class(**self.model_dump(exclude={"expire_at", "visibility", "attachments"}))
         return open_ai_message
 
     @classmethod

@@ -7,12 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **IDE clients can send media attachments with their requests.** A request frame carries an `attachments` list of staged uploads; the backend validates them against the uploads storage (per-kind size caps of 20 MB for images, 25 MB for audio, 200 MB for video and 50 MB for files, at most 20 attachments per message), then hands them to the turn as reference media the tools can use. A new `get_attachments` request, answered by an `attachments_result` frame, lets a client recover a thread's media after a reload or a reconnect.
+- **Uploaded desktop images are described before the turn runs.** An image attachment whose format and size fit the vision reference cap is described by the thread's vision provider and the description joins the prompt (describe-then-reference). An oversized image can ship a downscaled JPEG copy that is described in place of the original, while the original attaches at full resolution for tools such as `analyze_image`.
+- **Media the turn produces streams to IDE clients as attachments.** Output of the built-in media tools is delivered on the stdio channel as `attachment` frames (live push and the same history-recovery path as uploads), so a desktop client renders the media without a separate fetch.
 - **IDE clients receive `tool_event` frames for subagent tool calls.** A client that declares the `tool_events` capability now sees the same start and end frames around subagent tool calls as around regular ones: `start` carries the tool name and its arguments, `end` carries the success flag and a truncated result preview, and both carry the subagent name so the client can attach each tool call to the subagent row it belongs to.
 
 ### Changed
 - **The delegate tool takes the model target as a single `provider/model` string.** The new `provider_and_model` parameter matches case-insensitively and splits on the first slash; the legacy separate `provider_name` and `model_name` parameters are no longer accepted.
 
 ### Fixed
+- **A request with attachments and an empty prompt is accepted.** The stdio request validation treated an empty prompt as an error regardless of attachments, so an attachment-only turn (an image sent with no accompanying text) could not be sent; an empty prompt is now valid when the request carries at least one attachment.
 - **Delegating a task reports a clear error when no models are available at all.** When every provider key is missing or invalid, the agent receives an agent-directed message telling it to ask the user to check that at least one provider API key is configured and valid, instead of an internal error.
 - **Forked threads without a name no longer overwrite the client-side title with digits.** Cloning a thread without an explicit name no longer stores the numeric wire id as the thread name, so the first-request sync keeps the title the client set.
 

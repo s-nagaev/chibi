@@ -1,6 +1,7 @@
 """Lightweight user interface for delivering agent output from scheduler job context."""
 
 import asyncio
+import inspect
 import random
 from io import BytesIO
 from pathlib import Path
@@ -16,7 +17,9 @@ from telegram.request import HTTPXRequest
 from chibi.config import telegram_settings
 from chibi.constants import AUDIO_UPLOAD_TIMEOUT, FILE_UPLOAD_TIMEOUT, IMAGE_UPLOAD_TIMEOUT
 from chibi.exceptions import ConfigurationError
+from chibi.interfaces.attachment_delivery import AttachmentDeliveryMixin
 from chibi.interfaces.interface import UserInterface
+from chibi.models import AttachmentMeta
 from chibi.services.providers.tools.utils import is_remote_url, read_local_file, resolve_local_file
 from chibi.utils.rich_message import RichMessageBuilder
 from chibi.utils.telegram import download_image, split_markdown_v2
@@ -61,6 +64,46 @@ def get_stdio_delivery_emitter() -> StdioDeliveryEmitter | None:
         scheduler never delivers through stdio).
     """
     return _stdio_delivery_emitter
+
+
+StdioAttachmentEmitter = Callable[[int, dict[str, Any]], Any]
+
+_stdio_attachment_emitter: StdioAttachmentEmitter | None = None
+
+
+def set_stdio_attachment_emitter(emitter: StdioAttachmentEmitter | None) -> None:
+    """Register the connected stdio session's attachment delivery emitter.
+
+    Called by the stdio runner at handshake, but only when the client
+    declared the ``media`` capability; a None emitter disables attachment
+    delivery for the session (media stays recorded on the messages for the
+    ``get_attachments`` recovery path instead).
+
+    Args:
+        emitter: Callable taking ``(thread_id, payload)`` that delivers one
+            ``attachment`` frame to the connected stdio client (capability
+            check, stale-thread policy and stdout-lock serialization
+            included). May be synchronous or asynchronous.
+    """
+    global _stdio_attachment_emitter
+    _stdio_attachment_emitter = emitter
+
+
+def clear_stdio_attachment_emitter() -> None:
+    """Unregister the attachment delivery emitter (stdio session is gone)."""
+    global _stdio_attachment_emitter
+    _stdio_attachment_emitter = None
+
+
+def get_stdio_attachment_emitter() -> StdioAttachmentEmitter | None:
+    """Return the registered stdio attachment emitter, if any.
+
+    Returns:
+        The emitter registered by the stdio runner at handshake, or None
+        when no stdio session is connected or the client did not declare
+        the ``media`` capability.
+    """
+    return _stdio_attachment_emitter
 
 
 async def _get_scheduler_bot() -> Bot:
@@ -642,7 +685,7 @@ class SchedulerInterface(UserInterface):
         )
 
 
-class StdioSchedulerInterface(UserInterface):
+class StdioSchedulerInterface(AttachmentDeliveryMixin, UserInterface):
     """Minimal UserInterface delivering scheduler output to a stdio client.
 
     The stdio counterpart of :class:`SchedulerInterface`: built directly from
@@ -835,99 +878,55 @@ class StdioSchedulerInterface(UserInterface):
             return
         await emitter(self._thread_id, message)
 
-    async def send_audio(
-        self,
-        audio: bytes | str,
-        reply: bool = True,
-        title: str | None = None,
-        caption: str | None = None,
-        performer: str | None = None,
-        duration: int | None = None,
-        thumbnail: bytes | None = None,
-        filename: str | None = None,
-        **kwargs: Any,
-    ) -> None:
-        """Sends an audio file to the user.
+    def _attachment_delivery_active(self) -> bool:
+        """Report whether attachment frames can be delivered in this session.
+
+        Returns:
+            True when the stdio runner registered the session-level
+            attachment emitter (the client declared the ``media``
+            capability).
+        """
+        return get_stdio_attachment_emitter() is not None
+
+    async def _deliver_attachment_payload(self, payload: dict[str, Any], meta: AttachmentMeta) -> None:
+        """Hand one attachment frame payload to the session-level emitter.
+
+        Media produced by a scheduled or background turn carries no request
+        id: the frame reaches the client as an unsolicited ``attachment``
+        with a nullable ``request_id``, correlated by thread. When no stdio
+        session is connected, or the client did not declare the ``media``
+        capability, the payload is dropped here; the metadata stays recorded
+        on the turn's assistant message for the ``get_attachments``
+        recovery path.
 
         Args:
-            audio: The audio data or path to send.
-            reply: Whether to reply to the user's message.
-            title: The title of the audio.
-            caption: The caption for the audio.
-            performer: The performer of the audio.
-            duration: The duration of the audio.
-            thumbnail: The thumbnail data for the audio.
-            filename: The filename for the audio.
-            **kwargs: Additional arguments for the audio sending function.
-
-        Raises:
-            NotImplementedError: Media delivery is not supported in scheduler
-                context in v1.
+            payload: The attachment frame body.
+            meta: The persisted attachment metadata the payload was built
+                from.
         """
-        raise NotImplementedError("StdioSchedulerInterface does not support audio delivery.")
+        emitter = get_stdio_attachment_emitter()
+        if emitter is None:
+            logger.bind(user_id=self._user_id).debug(
+                f"StdioSchedulerInterface: attachment for {self.chat_data} dropped — "
+                f"no stdio attachment emitter is registered."
+            )
+            return
+        result = emitter(self._thread_id, payload)
+        if inspect.isawaitable(result):
+            await result
 
-    async def send_video(
-        self,
-        video: bytes | str,
-        reply: bool = True,
-        title: str | None = None,
-        caption: str | None = None,
-        duration: int | None = None,
-        thumbnail: bytes | None = None,
-        filename: str | None = None,
-        **kwargs: Any,
-    ) -> None:
-        """Sends a video file to the user.
+    async def _send_images_fallback(self, images: list[BytesIO] | list[str], **kwargs: Any) -> None:
+        """Handle images when attachment frames cannot be delivered.
 
-        Args:
-            video: The video data or path to send.
-            reply: Whether to reply to the user's message.
-            title: The title of the video.
-            caption: The caption for the video.
-            duration: The duration of the video.
-            thumbnail: The thumbnail data for the video.
-            filename: The filename for the video.
-            **kwargs: Additional arguments for the video sending function.
-
-        Raises:
-            NotImplementedError: Media delivery is not supported in scheduler
-                context in v1.
-        """
-        raise NotImplementedError("StdioSchedulerInterface does not support video delivery.")
-
-    async def send_images(self, images: list[BytesIO] | list[str], reply: bool = True, **kwargs: Any) -> None:
-        """Sends a list of images to the user.
+        Scheduled turns have no text image channel at all, so the images are
+        logged and skipped; the metadata recorded on the interface still
+        lands on the turn's assistant message.
 
         Args:
             images: A list of image data or paths to send.
-            reply: Whether to reply to the user's message.
             **kwargs: Additional arguments for the image sending function.
-
-        Raises:
-            NotImplementedError: Media delivery is not supported in scheduler
-                context in v1.
         """
-        raise NotImplementedError("StdioSchedulerInterface does not support image delivery.")
-
-    async def send_document(
-        self,
-        document: bytes | BytesIO,
-        filename: str | None = None,
-        caption: str | None = None,
-        thumbnail: bytes | None = None,
-        **kwargs: Any,
-    ) -> None:
-        """Sends a document file to the user.
-
-        Args:
-            document: The document data to send.
-            filename: The filename for the document.
-            caption: The caption for the document.
-            thumbnail: The thumbnail data for the document.
-            **kwargs: Additional arguments for the document sending function.
-
-        Raises:
-            NotImplementedError: Media delivery is not supported in scheduler
-                context in v1.
-        """
-        raise NotImplementedError("StdioSchedulerInterface does not support document delivery.")
+        logger.bind(user_id=self._user_id).debug(
+            f"StdioSchedulerInterface: {len(images)} image(s) for {self.chat_data} skipped — "
+            f"no stdio attachment emitter is registered."
+        )

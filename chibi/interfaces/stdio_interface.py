@@ -9,7 +9,9 @@ from loguru import logger
 from openai.types import CompletionUsage
 
 from chibi.constants import IDE_STORAGE_ID
+from chibi.interfaces.attachment_delivery import AttachmentDeliveryMixin
 from chibi.interfaces.interface import EditorContextProvider, UserInterface
+from chibi.models import AttachmentMeta
 from chibi.schemas.app import UsageSchema
 from chibi.services.events.thread_name_events import thread_name_tracker
 from chibi.services.user import save_thread_name
@@ -17,7 +19,7 @@ from chibi.services.user import save_thread_name
 MAX_THREAD_NAME_LENGTH = 128
 
 
-class StdioInterface(UserInterface, EditorContextProvider):
+class StdioInterface(AttachmentDeliveryMixin, UserInterface, EditorContextProvider):
     """User-interface adapter that collects Chibi responses for one IDE request."""
 
     uses_uploaded_file_storage = False
@@ -31,6 +33,7 @@ class StdioInterface(UserInterface, EditorContextProvider):
         emit: Callable[[str], Any],
         background_emit: Callable[[int, str, str | None, str | None, str | None], Any] | None = None,
         delta_emit: Callable[[str], Any] | None = None,
+        attachment_emit: Callable[[dict[str, Any]], Any] | None = None,
     ) -> None:
         """Initialize an IDE request interface.
 
@@ -45,6 +48,9 @@ class StdioInterface(UserInterface, EditorContextProvider):
             delta_emit: Optional session-level callback delivering live
                 response chunks as coalesced ``delta`` frames while the
                 owning request is still running.
+            attachment_emit: Optional callback delivering one attachment
+                frame payload while the client watches the turn live; present
+                only when the client declared the ``media`` capability.
         """
         self._thread_id = thread_id
         self._prompt = prompt
@@ -52,6 +58,9 @@ class StdioInterface(UserInterface, EditorContextProvider):
         self._emit = emit
         self._background_emit = background_emit
         self._delta_emit = delta_emit
+        self._attachment_emit = attachment_emit
+        self._uploaded_attachments: list[AttachmentMeta] | None = None
+        self._caption: str | None = None
         self._closed = False
         self.streaming_enabled = delta_emit is not None
         self.delta_emitted = False
@@ -179,11 +188,21 @@ class StdioInterface(UserInterface, EditorContextProvider):
         return None
 
     async def get_caption(self) -> str | None:
-        """Return no attachment caption."""
-        return None
+        """Return the caption staged for this request, if any.
+
+        The upload-vision path stages the caption JSON on the interface
+        before the turn runs; ``handle_user_prompt`` forwards it to the
+        prompt builder as the caption turn payload.
+        """
+        return self._caption
 
     def set_caption(self, caption: str) -> None:
-        """Ignore captions, which are not part of the IDE transport."""
+        """Stage a caption for the current request's turn.
+
+        Args:
+            caption: The caption JSON produced by the upload-vision path.
+        """
+        self._caption = caption
 
     async def send_action_typing(self) -> None:
         """Ignore typing indicators on stdio."""
@@ -286,48 +305,67 @@ class StdioInterface(UserInterface, EditorContextProvider):
         if inspect.isawaitable(result):
             await result
 
-    async def send_audio(
-        self,
-        audio: bytes | str,
-        reply: bool = True,
-        title: str | None = None,
-        caption: str | None = None,
-        performer: str | None = None,
-        duration: int | None = None,
-        thumbnail: bytes | None = None,
-        filename: str | None = None,
-        **kwargs: Any,
-    ) -> None:
-        """Ignore binary audio delivery on the text protocol."""
+    @property
+    def uploaded_attachments(self) -> list[AttachmentMeta] | None:
+        """Validated user uploads carried by the request, if any.
 
-    async def send_video(
-        self,
-        video: bytes | str,
-        reply: bool = True,
-        title: str | None = None,
-        caption: str | None = None,
-        duration: int | None = None,
-        thumbnail: bytes | None = None,
-        filename: str | None = None,
-        **kwargs: Any,
-    ) -> None:
-        """Ignore binary video delivery on the text protocol."""
+        The stdio runner validates the request's ``attachments`` payload
+        before the turn starts and sets this list; the persistence layer
+        records the metadata on the turn's user message and the prompt
+        builder exposes the storage paths to the agent.
+        """
+        return self._uploaded_attachments
 
-    async def send_images(self, images: list[BytesIO] | list[str], reply: bool = True, **kwargs: Any) -> None:
-        """Emit image references as text on the JSONL protocol."""
-        result = self._emit("\n".join(str(image) for image in images))
+    @uploaded_attachments.setter
+    def uploaded_attachments(self, value: list[AttachmentMeta] | None) -> None:
+        """Set the validated user uploads of this request."""
+        self._uploaded_attachments = value
+
+    def _attachment_delivery_active(self) -> bool:
+        """Report whether attachment frames can be delivered for this request.
+
+        Returns:
+            True when the client declared the ``media`` capability and the
+            runner supplied the live attachment emitter.
+        """
+        return self._attachment_emit is not None
+
+    async def _deliver_attachment_payload(self, payload: dict[str, Any], meta: AttachmentMeta) -> None:
+        """Emit one attachment frame for the request the client is watching.
+
+        A missing emitter (the client did not declare the ``media``
+        capability) is a silent no-op: the metadata stays recorded on the
+        interface and lands on the turn's assistant message for later
+        recovery through ``get_attachments``.
+
+        Args:
+            payload: The attachment frame body.
+            meta: The persisted attachment metadata the payload was built
+                from.
+        """
+        if self._attachment_emit is None:
+            logger.debug(
+                "Dropping attachment frame for thread {}: client did not declare media",
+                self._thread_id,
+            )
+            return
+        result = self._attachment_emit(payload)
         if inspect.isawaitable(result):
             await result
 
-    async def send_document(
-        self,
-        document: bytes | BytesIO,
-        filename: str | None = None,
-        caption: str | None = None,
-        thumbnail: bytes | None = None,
-        **kwargs: Any,
-    ) -> None:
-        """Ignore binary document delivery on the text protocol."""
+    async def _send_images_fallback(self, images: list[BytesIO] | list[str], **kwargs: Any) -> None:
+        """Emit image references as text on the JSONL protocol.
+
+        Legacy path for clients that did not declare the ``media``
+        capability: the pre-attachment behavior is preserved verbatim.
+
+        Args:
+            images: A list of image buffers or image URLs / local paths.
+            **kwargs: Additional transport-specific arguments.
+        """
+        result = self._emit("\n".join(str(image) for image in images))
+        if inspect.isawaitable(result):
+            await result
 
     async def create_thread(self, name: str) -> int:
         """Reject creation of threads, which are allocated by the IDE."""

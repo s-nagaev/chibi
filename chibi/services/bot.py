@@ -1,4 +1,8 @@
+import asyncio
+import json
 import time
+from pathlib import Path
+from typing import Any
 
 from loguru import logger
 from telegram import (
@@ -7,10 +11,12 @@ from telegram import (
 
 from chibi.config import application_settings, gpt_settings
 from chibi.interfaces.interface import UserInterface
+from chibi.models import AttachmentMeta
 from chibi.schemas.app import ChatResponseSchema, ModelChangeSchema, VisionResultSchema
 from chibi.services.events.subagent_events import subagent_tracker
 from chibi.services.providers import RegisteredProviders
 from chibi.services.providers.tools import ToolResponseSchema
+from chibi.services.providers.tools.media import ALLOWED_REFERENCE_MIME_TYPES, MAX_REFERENCE_IMAGE_BYTES
 from chibi.services.providers.utils import get_usage_msg
 from chibi.services.task_manager import task_manager
 from chibi.services.usage_cache import UsageCacheStore
@@ -333,6 +339,105 @@ async def handle_image_understanding(
 ) -> VisionResultSchema:
     file_bytes = await storage.get_bytes(file_id=file_id)
     return await describe_image(user_id=interface.user_id, image=file_bytes, mime_type=mime_type)
+
+
+def _vision_eligible_upload(meta: AttachmentMeta) -> bool:
+    """Report whether an upload qualifies for the describe-then-reference vision path.
+
+    Mirrors the Telegram photo branch: only images whose MIME type the vision
+    providers accept and whose size fits the reference-image cap are described.
+    Larger images (the desktop stores a downscaled describe-copy for them) and
+    unsupported formats stay plain attachments without vision. The media.py
+    caps are consumed as-is and never modified here.
+
+    Args:
+        meta: Validated upload metadata.
+
+    Returns:
+        True when the upload should be described by the vision provider.
+    """
+    return (
+        meta.kind == "image"
+        and meta.mime_type in ALLOWED_REFERENCE_MIME_TYPES
+        and meta.size <= MAX_REFERENCE_IMAGE_BYTES
+    )
+
+
+async def _describe_upload_entry(meta: AttachmentMeta, user_id: int) -> dict[str, Any]:
+    """Describe one vision-eligible upload, degrading silently on failure.
+
+    Args:
+        meta: Validated upload metadata pointing at the stored image file.
+        user_id: Storage identity whose vision provider describes the image.
+
+    Returns:
+        A caption entry carrying the storage path (the path-based
+        tool-reference surface for ``analyze_image`` / ``generate_image``)
+        and the short description, or a ``None`` description when the
+        describe call failed for any reason.
+    """
+    entry: dict[str, Any] = {"filename": meta.filename, "path": meta.path, "short_description": None}
+    try:
+        image_path = Path(meta.path)
+        # The backend is the source of truth: the metadata was validated at
+        # receipt, but the vision decision is re-checked against the file on
+        # disk right before the side-call.
+        if image_path.stat().st_size > MAX_REFERENCE_IMAGE_BYTES:
+            logger.warning(
+                "Skipping vision for upload '{}': file on disk exceeds the reference image cap",
+                meta.filename,
+            )
+            return entry
+        vision_result = await describe_image(
+            user_id=user_id,
+            image=image_path.read_bytes(),
+            mime_type=meta.mime_type,
+        )
+        entry["short_description"] = vision_result.short_description
+    except Exception:
+        # Silent degradation, mirroring the Telegram photo branch but fixing
+        # its failure mode: the upload is never dropped and never fails the
+        # turn. It attaches with no description and the agent can still
+        # analyze the file by path through its own tools.
+        logger.exception("Image understanding failed for upload '{}'; attaching without a description", meta.filename)
+    return entry
+
+
+async def handle_upload_vision(
+    interface: UserInterface,
+    attachments: list[AttachmentMeta],
+    prompt: str | None = None,
+) -> None:
+    """Run describe-then-reference vision for a desktop request's image uploads.
+
+    Mirrors the Telegram photo upload branch: every vision-eligible image is
+    described by the user's vision provider in a side-call (the bytes are read
+    from the validated attachment storage by path, never from a file-id
+    storage), and the caption JSON is staged on the interface, where
+    ``handle_user_prompt`` picks it up and the prompt builder turns it into a
+    plain-text ``role="user"`` message. The caption is the vision-specific
+    addition on top of the structured ``attachments`` block: both surfaces
+    coexist for a described image, and the storage path in both keeps the
+    tool references path-based.
+
+    Silent describe failures degrade to an attached-but-undescribed entry;
+    the caption is still staged, so an image-only request never turns into a
+    "no prompt data" failure.
+
+    Args:
+        interface: The request's user interface receiving the staged caption.
+        attachments: The request's validated upload metadata.
+        prompt: The typed prompt traveling with the uploads, if any.
+    """
+    eligible = [meta for meta in attachments if _vision_eligible_upload(meta)]
+    if not eligible:
+        return None
+    entries = list(await asyncio.gather(*(_describe_upload_entry(meta, interface.user_id) for meta in eligible)))
+    caption = {
+        "user_caption": prompt or "no data",
+        "images": entries,
+    }
+    interface.set_caption(json.dumps(caption))
 
 
 async def handle_new_thread(interface: UserInterface, args: list[str] | None = None) -> None:
