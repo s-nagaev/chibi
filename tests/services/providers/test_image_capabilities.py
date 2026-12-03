@@ -82,6 +82,8 @@ class TestGetCapability:
     def test_gemini_3_1_flash_image(self) -> None:
         capability = get_capability("Gemini", "gemini-3.1-flash-image")
         assert capability is not None
+        assert capability.family == "gemini-3.1-flash-image"
+        assert capability.resolution_tiers == ("512px", "1K", "2K", "4K")
         assert len(capability.aspect_ratios) == 14
 
     def test_gemini_3_1_flash_lite_image_supports_512px(self) -> None:
@@ -406,7 +408,7 @@ class TestResolveSizeTiers:
     def test_gemini_default_from_registry(self) -> None:
         capability = get_capability("Gemini", "gemini-3-pro-image")
         size = resolve_size(capability)
-        assert size.tier == "2K"
+        assert size.tier == "1K"
 
     def test_gemini_default_downgraded_for_legacy(self) -> None:
         capability = get_capability("Gemini", "gemini-2.5-flash-image")
@@ -428,7 +430,7 @@ class TestResolveSizeTiers:
         capability = get_capability("Gemini", "gemini-3-pro-image")
         size = resolve_size(capability, resolution="1024x1024")
         assert size.width is None
-        assert size.tier == "2K"
+        assert size.tier == "1K"
         assert any("not supported" in warning for warning in size.warnings)
 
     def test_auto_resolution_falls_back_to_default(self) -> None:
