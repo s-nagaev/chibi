@@ -162,6 +162,33 @@ async def test_512px_downgraded_on_incapable_model(generate_content_mock: AsyncM
 
 
 @pytest.mark.asyncio
+async def test_4k_downgraded_on_3_1_flash_lite(generate_content_mock: AsyncMock, log_records: list[Any]) -> None:
+    """A per-call 4K request on the 1K-only 3.1 Flash Lite model degrades to 1K with a warning."""
+    provider = Gemini(token=TEST_TOKEN)
+    params = ImageGenParams(resolution="4K")
+
+    await provider.get_images(prompt="a cat", model="models/gemini-3.1-flash-lite-image", image_params=params)
+
+    image_config = _image_config(generate_content_mock)
+    assert image_config.image_size == "1K"
+    assert any("downgraded" in str(record) for record in log_records)
+
+
+@pytest.mark.asyncio
+async def test_omitted_resolution_default_downgraded_on_3_1_flash_lite(
+    generate_content_mock: AsyncMock, log_records: list[Any]
+) -> None:
+    """The global default size (2K) resolves to 1K on the 1K-only Lite model with a warning."""
+    provider = Gemini(token=TEST_TOKEN)
+
+    await provider.get_images(prompt="a cat", model="models/gemini-3.1-flash-lite-image", image_params=ImageGenParams())
+
+    image_config = _image_config(generate_content_mock)
+    assert image_config.image_size == "1K"
+    assert any("downgraded" in str(record) for record in log_records)
+
+
+@pytest.mark.asyncio
 async def test_extreme_aspect_clamped_on_3_pro(generate_content_mock: AsyncMock, log_records: list[Any]) -> None:
     """The 1:4 extreme aspect is not in the 3 Pro enum and falls back to the closest."""
     provider = Gemini(token=TEST_TOKEN)

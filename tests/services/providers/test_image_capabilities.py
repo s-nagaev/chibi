@@ -86,10 +86,12 @@ class TestGetCapability:
         assert capability.resolution_tiers == ("512px", "1K", "2K", "4K")
         assert len(capability.aspect_ratios) == 14
 
-    def test_gemini_3_1_flash_lite_image_supports_512px(self) -> None:
+    def test_gemini_3_1_flash_lite_image_1k_only(self) -> None:
         capability = get_capability("Gemini", "gemini-3.1-flash-lite-image")
         assert capability is not None
-        assert "512px" in capability.resolution_tiers
+        assert capability.resolution_tiers == ("1K",)
+        assert capability.max_side == 1024
+        assert len(capability.aspect_ratios) == 14
 
     def test_gemini_legacy_2_5_flash_image_1k_only(self) -> None:
         capability = get_capability("Gemini", "gemini-2.5-flash-image")
