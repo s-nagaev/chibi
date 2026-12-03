@@ -2,6 +2,7 @@ from openai import NOT_GIVEN, Omit, omit
 from openai.types import ImagesResponse, ReasoningEffort
 
 from chibi.config import gpt_settings
+from chibi.services.providers.image_capabilities import ImageGenParams
 from chibi.services.providers.provider import OpenAIFriendlyProvider
 
 
@@ -26,7 +27,18 @@ class Grok(OpenAIFriendlyProvider):
     frequency_penalty = omit
     image_n_choices = 1
 
-    async def _get_image_generation_response(self, prompt: str, model: str) -> ImagesResponse:
+    async def _get_image_generation_response(
+        self, prompt: str, model: str, image_params: ImageGenParams | None = None
+    ) -> ImagesResponse:
+        """Generate an image with the Grok Imagine API.
+
+        Args:
+            prompt: Text description of the image to generate.
+            model: The image model name.
+            image_params: Optional per-call quality/resolution/aspect overrides.
+                Ignored here: per-call values for Grok are wired by the
+                providers-misc task; the global behavior is kept.
+        """
         return await self.client.images.generate(
             model=model,
             prompt=prompt,

@@ -102,7 +102,7 @@ from chibi.schemas.app import (
 from chibi.services import context_measurement
 from chibi.services.context_note import attach_context_note
 from chibi.services.metrics import MetricsService
-from chibi.services.providers.image_capabilities import ImageGenParams
+from chibi.services.providers.image_capabilities import ImageGenParams, resolve_image_params
 from chibi.services.providers.streaming import (
     AckSentinelStreamSession,
     SayAnswerDeltaStreamer,
@@ -852,6 +852,11 @@ class _OpenAIChatStreamAccumulator:
         )
 
 
+# Quality levels the OpenAI Images API accepts (superset of the legacy global
+# ``image_quality`` setting; xhigh/max are valid for the newer gpt-image models).
+_IMAGE_QUALITY_LEVELS = Literal["standard", "hd", "low", "medium", "high", "xhigh", "max", "auto"]
+
+
 class OpenAIFriendlyProvider(Provider, Generic[P, R]):
     temperature: float | OpenAINotGiven | None = gpt_settings.temperature
     max_tokens: int | OpenAINotGiven | None = gpt_settings.max_tokens
@@ -1457,13 +1462,59 @@ class OpenAIFriendlyProvider(Provider, Generic[P, R]):
             models=all_models, image_generation=image_generation, video_generation=video_generation
         )
 
-    async def _get_image_generation_response(self, prompt: str, model: str) -> ImagesResponse:
+    def _resolve_image_call_params(
+        self,
+        model: str,
+        image_params: ImageGenParams | None,
+    ) -> tuple[_IMAGE_QUALITY_LEVELS | OpenAIOmit, str | None]:
+        """Resolve per-call image parameters into (quality, size) for the Images API.
+
+        ``None`` per-call params keep the current global behavior exactly: the
+        class-level ``image_quality`` / ``image_size`` values. Known capability
+        families (the gpt-image models) resolve the params through the registry,
+        with the global settings used as defaults for omitted per-call fields and
+        degradation warnings logged. Unknown provider/model pairs fall back to the
+        global values with a warning, never raising.
+
+        Args:
+            model: The image model the request targets.
+            image_params: Raw per-call overrides, or ``None`` for global behavior.
+
+        Returns:
+            A (quality, size) pair ready for ``images.generate`` / ``images.edit``.
+        """
+        if image_params is None:
+            return cast("_IMAGE_QUALITY_LEVELS | OpenAIOmit", self.image_quality), self.image_size
+        resolved = resolve_image_params(
+            provider=self.name,
+            model=model,
+            quality=image_params.quality if image_params.quality is not None else gpt_settings.image_quality,
+            resolution=image_params.resolution,
+            aspect=image_params.aspect,
+            default_size=self.image_size,
+        )
+        for warning in resolved.warnings:
+            logger.warning(warning)
+        quality = resolved.quality if resolved.quality is not None else self.image_quality
+        size = f"{resolved.width}x{resolved.height}" if resolved.width and resolved.height else self.image_size
+        return cast("_IMAGE_QUALITY_LEVELS | OpenAIOmit", quality), size
+
+    async def _get_image_generation_response(
+        self,
+        prompt: str,
+        model: str,
+        image_params: ImageGenParams | None = None,
+    ) -> ImagesResponse:
+        quality, size = self._resolve_image_call_params(model=model, image_params=image_params)
         return await self.client.images.generate(
             model=model,
             prompt=prompt,
             n=gpt_settings.image_n_choices,
-            quality=self.image_quality,
-            size=self.image_size,
+            quality=cast(
+                "Optional[Literal['low', 'medium', 'high', 'xhigh', 'max', 'auto', 'standard', 'hd']] | OpenAIOmit",
+                quality,
+            ),
+            size=size,
             timeout=gpt_settings.timeout,
             response_format="url",
         )
@@ -1503,7 +1554,7 @@ class OpenAIFriendlyProvider(Provider, Generic[P, R]):
                 model=model,
                 detail="This provider does not support image input for image generation.",
             )
-        response = await self._get_image_generation_response(prompt=prompt, model=model)
+        response = await self._get_image_generation_response(prompt=prompt, model=model, image_params=image_params)
         if not response.data:
             raise ServiceResponseError(provider=self.name, model=model, detail="No image data received.")
 

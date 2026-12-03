@@ -799,7 +799,9 @@ _REGISTRY: tuple[tuple[re.Pattern[str], str | None, ImageCapability], ...] = (
     ),
     _family(
         "gpt-image-2",
-        r"^gpt-image-2(?:\.0)?$",
+        # The dated snapshot (e.g. gpt-image-2-2026-04-21) shares the base model's
+        # capabilities: same presets, same quality ceiling (low/medium/high).
+        r"^gpt-image-2(?:\.0)?(?:-\d{4}-\d{2}-\d{2})?$",
         "OpenAI",
         quality_levels=frozenset(
             {QualityLevel.AUTO, QualityLevel.LOW, QualityLevel.MEDIUM, QualityLevel.HIGH},

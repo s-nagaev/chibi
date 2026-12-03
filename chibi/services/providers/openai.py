@@ -1,7 +1,7 @@
 import base64
 import json
 from io import BytesIO
-from typing import Any
+from typing import Any, Literal, Optional, cast
 
 from loguru import logger
 from openai import NOT_GIVEN, BadRequestError, NotFoundError, Omit, omit
@@ -238,16 +238,27 @@ class OpenAI(OpenAIFriendlyProvider):
                     model=selected_model,
                     detail="does not support image input; select a gpt-image model instead",
                 )
-            return await self._get_image_edit_response(prompt=prompt, model=selected_model, images=images)
-        return await super().get_images(prompt=prompt, model=selected_model, images=None)
+            return await self._get_image_edit_response(
+                prompt=prompt, model=selected_model, images=images, image_params=image_params
+            )
+        return await super().get_images(prompt=prompt, model=selected_model, images=None, image_params=image_params)
 
-    async def _get_image_edit_response(self, prompt: str, model: str, images: list[tuple[bytes, str]]) -> list[BytesIO]:
+    async def _get_image_edit_response(
+        self,
+        prompt: str,
+        model: str,
+        images: list[tuple[bytes, str]],
+        image_params: ImageGenParams | None = None,
+    ) -> list[BytesIO]:
         """Edit images with a gpt-image model.
 
         Args:
             prompt: Text description of the edit to apply.
             model: The gpt-image model name.
             images: Reference images as (bytes, mime type) tuples.
+            image_params: Optional per-call quality/resolution/aspect overrides.
+                None keeps the current global-default behavior (the global size,
+                no quality parameter).
 
         Returns:
             List of BytesIO objects with image data.
@@ -259,25 +270,52 @@ class OpenAI(OpenAIFriendlyProvider):
         for index, (data, mime_type) in enumerate(images):
             extension = mime_type.split("/")[-1].replace("jpeg", "jpg")
             multipart.append((f"image_{index}.{extension}", data, mime_type))
+        if image_params is None:
+            # Legacy behavior: the global size only, no quality parameter.
+            edit_quality: str | Omit | None = None
+            size: str | None = self.image_size
+        else:
+            edit_quality, size = self._resolve_image_call_params(model=model, image_params=image_params)
         response = await self.client.images.edit(
             model=model,
             prompt=prompt,
             image=multipart,
             n=gpt_settings.image_n_choices,
-            size=self.image_size,
+            quality=cast(
+                "Optional[Literal['low', 'medium', 'high', 'xhigh', 'max', 'auto', 'standard']] | Omit",
+                edit_quality if edit_quality is not None else omit,
+            ),
+            size=size,
             timeout=gpt_settings.timeout,
         )
         if not response.data:
             raise ServiceResponseError(provider=self.name, model=model, detail="No image data received.")
         return [BytesIO(base64.b64decode(image.b64_json)) for image in response.data if image.b64_json]
 
-    async def _get_image_generation_response(self, prompt: str, model: str) -> ImagesResponse:
+    async def _get_image_generation_response(
+        self, prompt: str, model: str, image_params: ImageGenParams | None = None
+    ) -> ImagesResponse:
+        """Generate images with a gpt-image model, honoring per-call overrides.
+
+        Args:
+            prompt: Text description of the image to generate.
+            model: The gpt-image model name.
+            image_params: Optional per-call quality/resolution/aspect overrides.
+                None keeps the current global-default behavior.
+
+        Returns:
+            The ImagesResponse from the API.
+        """
+        quality, size = self._resolve_image_call_params(model=model, image_params=image_params)
         return await self.client.images.generate(
             model=model,
             prompt=prompt,
             n=gpt_settings.image_n_choices,
-            quality=self.image_quality,
-            size=self.image_size,
+            quality=cast(
+                "Optional[Literal['low', 'medium', 'high', 'xhigh', 'max', 'auto', 'standard', 'hd']] | Omit",
+                quality,
+            ),
+            size=size,
             timeout=gpt_settings.timeout,
         )
 
