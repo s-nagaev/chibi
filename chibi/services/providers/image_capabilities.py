@@ -445,6 +445,63 @@ def normalize_aspect(
     return canonical, (f"Aspect {aspect!r} is out of range for {capability.family}; clamped to {canonical!r}",)
 
 
+def _side_bound_issues(
+    capability: ImageCapability,
+    width: int,
+    height: int,
+) -> list[str]:
+    """Collect per-side bound violations for an explicit size.
+
+    Args:
+        capability: Target capability.
+        width: Candidate width in pixels.
+        height: Candidate height in pixels.
+
+    Returns:
+        Violation descriptions for the side multiple and the min/max sides.
+    """
+    issues: list[str] = []
+    if capability.side_multiple > 1 and (width % capability.side_multiple or height % capability.side_multiple):
+        issues.append(
+            f"Sides must be multiples of {capability.side_multiple} for {capability.family}: {width}x{height}",
+        )
+    if capability.min_side is not None and min(width, height) < capability.min_side:
+        issues.append(f"Side below minimum {capability.min_side}px for {capability.family}: {width}x{height}")
+    if capability.max_side is not None and max(width, height) > capability.max_side:
+        issues.append(f"Side above maximum {capability.max_side}px for {capability.family}: {width}x{height}")
+    return issues
+
+
+def _pixel_and_aspect_issues(
+    capability: ImageCapability,
+    width: int,
+    height: int,
+) -> list[str]:
+    """Collect total-pixel and aspect-range violations for an explicit size.
+
+    Args:
+        capability: Target capability.
+        width: Candidate width in pixels.
+        height: Candidate height in pixels.
+
+    Returns:
+        Violation descriptions for the pixel budget and the aspect range.
+    """
+    issues: list[str] = []
+    if capability.min_pixels is not None and width * height < capability.min_pixels:
+        issues.append(f"Total pixels below minimum {capability.min_pixels} for {capability.family}: {width}x{height}")
+    if capability.max_pixels is not None and width * height > capability.max_pixels:
+        issues.append(f"Total pixels above maximum {capability.max_pixels} for {capability.family}: {width}x{height}")
+    if capability.aspect_range is not None:
+        ratio = width / height
+        low, high = capability.aspect_range
+        if not low <= ratio <= high:
+            issues.append(
+                f"Aspect {width}:{height} outside range {low:g}-{high:g} for {capability.family}",
+            )
+    return issues
+
+
 def validate_size(
     capability: ImageCapability | None,
     width: int,
@@ -462,28 +519,10 @@ def validate_size(
     """
     if capability is None:
         return ("Unknown provider/model: size validation skipped",)
-    issues: list[str] = []
     if width <= 0 or height <= 0:
         return (f"Non-positive dimensions {width}x{height}",)
-    if capability.side_multiple > 1 and (width % capability.side_multiple or height % capability.side_multiple):
-        issues.append(
-            f"Sides must be multiples of {capability.side_multiple} for {capability.family}: {width}x{height}",
-        )
-    if capability.min_side is not None and min(width, height) < capability.min_side:
-        issues.append(f"Side below minimum {capability.min_side}px for {capability.family}: {width}x{height}")
-    if capability.max_side is not None and max(width, height) > capability.max_side:
-        issues.append(f"Side above maximum {capability.max_side}px for {capability.family}: {width}x{height}")
-    if capability.min_pixels is not None and width * height < capability.min_pixels:
-        issues.append(f"Total pixels below minimum {capability.min_pixels} for {capability.family}: {width}x{height}")
-    if capability.max_pixels is not None and width * height > capability.max_pixels:
-        issues.append(f"Total pixels above maximum {capability.max_pixels} for {capability.family}: {width}x{height}")
-    if capability.aspect_range is not None:
-        ratio = width / height
-        low, high = capability.aspect_range
-        if not low <= ratio <= high:
-            issues.append(
-                f"Aspect {width}:{height} outside range {low:g}-{high:g} for {capability.family}",
-            )
+    issues = _side_bound_issues(capability, width, height)
+    issues.extend(_pixel_and_aspect_issues(capability, width, height))
     return tuple(issues)
 
 
@@ -632,6 +671,42 @@ def _parse_call_resolution(
     return parsed
 
 
+def _fit_explicit_size(
+    capability: ImageCapability,
+    width: int,
+    height: int,
+    warnings: list[str],
+) -> tuple[int, int]:
+    """Round and fit an explicit size into the family's geometric window.
+
+    Args:
+        capability: Target capability.
+        width: Candidate width in pixels.
+        height: Candidate height in pixels.
+        warnings: Caller-owned warning list to extend.
+
+    Returns:
+        The conformed (width, height) pair.
+    """
+    if capability.side_multiple > 1 and (width % capability.side_multiple or height % capability.side_multiple):
+        new_width = _clamp_to_multiple(width, capability.side_multiple)
+        new_height = _clamp_to_multiple(height, capability.side_multiple)
+        warnings.append(f"Size {width}x{height} rounded to {new_width}x{new_height} for {capability.family}")
+        width, height = new_width, new_height
+    fitted_width, fitted_height = _fit_pixels(
+        width,
+        height,
+        capability.side_multiple,
+        capability.min_pixels,
+        capability.max_pixels,
+    )
+    if (fitted_width, fitted_height) != (width, height):
+        warnings.append(
+            f"Size {width}x{height} fitted to {fitted_width}x{fitted_height} for {capability.family}",
+        )
+    return fitted_width, fitted_height
+
+
 def _resolve_explicit_size(
     capability: ImageCapability,
     parsed: Resolution | None,
@@ -666,23 +741,7 @@ def _resolve_explicit_size(
             warnings.append(
                 f"Explicit size {parsed.raw!r} has aspect outside range {low:g}-{high:g} for {capability.family}",
             )
-    if capability.side_multiple > 1 and (width % capability.side_multiple or height % capability.side_multiple):
-        new_width = _clamp_to_multiple(width, capability.side_multiple)
-        new_height = _clamp_to_multiple(height, capability.side_multiple)
-        warnings.append(f"Size {width}x{height} rounded to {new_width}x{new_height} for {capability.family}")
-        width, height = new_width, new_height
-    fitted_width, fitted_height = _fit_pixels(
-        width,
-        height,
-        capability.side_multiple,
-        capability.min_pixels,
-        capability.max_pixels,
-    )
-    if (fitted_width, fitted_height) != (width, height):
-        warnings.append(
-            f"Size {width}x{height} fitted to {fitted_width}x{fitted_height} for {capability.family}",
-        )
-    width, height = fitted_width, fitted_height
+    width, height = _fit_explicit_size(capability, width, height, warnings)
     if capability.min_side is not None and min(width, height) < capability.min_side:
         warnings.append(
             f"Side below minimum {capability.min_side}px for {capability.family}: {width}x{height}",
