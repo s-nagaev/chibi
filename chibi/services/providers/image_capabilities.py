@@ -101,6 +101,9 @@ class Resolution:
     auto: bool = False
 
 
+# A capability is a flat frozen record of per-family limits; grouping the fields
+# into nested configs would obscure the one-to-one mapping onto registry entries.
+# pylint: disable-next=too-many-instance-attributes
 @dataclass(frozen=True)
 class ImageCapability:
     """What one provider/model family accepts for quality, size and aspect."""
@@ -809,6 +812,9 @@ def resolve_size(
     return _resolve_default_size(capability, effective_aspect, warnings)
 
 
+# The keyword-only overrides mirror the generate_image tool parameters one to one;
+# the six-argument form is the stable public entry point for all provider adapters.
+# pylint: disable-next=too-many-arguments
 def resolve_image_params(
     provider: str,
     model: str,
