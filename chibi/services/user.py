@@ -176,6 +176,41 @@ def apply_prompt_attachments(prompt: dict[str, Any], interface: UserInterface) -
         ]
 
 
+def reset_turn_media(interface: UserInterface) -> None:
+    """Drop the media metadata collected on the interface so far.
+
+    Media ``send_*`` calls append to the interface's ``media_attachments``
+    list, and the turn persistence stamps that list onto the last assistant
+    message of the turn. The list must be empty when a turn starts:
+    background subagent turns reuse the parent interface, so a leftover list
+    would re-stamp the previous turn's media onto their own messages.
+
+    Args:
+        interface: The turn's user interface.
+    """
+    media = getattr(interface, "media_attachments", None)
+    if isinstance(media, list):
+        media.clear()
+
+
+def reset_turn_uploads(interface: UserInterface) -> None:
+    """Drop the validated user uploads carried by the interface.
+
+    The uploads are read while the turn's prompt is assembled and stamped
+    onto the turn's user message; after that they belong to the finished
+    turn and must not leak into the next one.
+
+    Args:
+        interface: The turn's user interface.
+    """
+    if getattr(interface, "uploaded_attachments", None) is None:
+        return
+    try:
+        setattr(interface, "uploaded_attachments", None)
+    except AttributeError:
+        logger.debug("Interface {} does not allow resetting uploaded_attachments", type(interface).__name__)
+
+
 def stamp_turn_attachments(interface: UserInterface, new_message_to_llm: Message, new_messages: list[Message]) -> None:
     """Attach the turn's media metadata to the messages being persisted.
 
@@ -184,6 +219,8 @@ def stamp_turn_attachments(interface: UserInterface, new_message_to_llm: Message
     assistant message of the turn. The metadata never reaches a provider
     payload (``Message.attachments`` is stripped from every converter), but
     it survives in storage for the ``get_attachments`` history command.
+    After stamping, both per-turn attachment lists are reset so the next
+    turn starts empty.
 
     Args:
         interface: The turn's user interface carrying the collected
@@ -200,6 +237,8 @@ def stamp_turn_attachments(interface: UserInterface, new_message_to_llm: Message
             if message.role == "assistant":
                 message.attachments = [*(message.attachments or []), *media]
                 break
+    reset_turn_media(interface=interface)
+    reset_turn_uploads(interface=interface)
 
 
 def build_compaction_seed(summary: str, forced: bool = False) -> list[Message]:
@@ -1895,7 +1934,12 @@ async def get_llm_chat_completion_answer(
     tool response, file caption, or scheduler trigger (the third system
     message type) — appends it to the thread history, and asks the active
     provider for a completion. All new messages (prompt and answer) are
-    persisted to the thread history.
+    persisted to the thread history. A user- or scheduler-initiated turn
+    also drops any media metadata left on the interface by paths that never
+    persist a message (command branches, turns that failed before stamping),
+    so the turn's persistence stamps only media its own flow produced; a
+    tool-response turn keeps the list, because media a still-running
+    background tool has already sent is stamped on that turn.
 
     The provider call is the single shared call site of the context budget:
     under the per-thread lock and immediately before it, the pre-call guard
@@ -1945,6 +1989,13 @@ async def get_llm_chat_completion_answer(
     user = await db.get_or_create_user(user_id=storage_id)
     thread_id = interface.thread_id
     lock = await LockManager().get_lock(key=f"{storage_id}_{thread_id}")
+
+    if tool_message is None:
+        # Media left by a turn that never stamped (command branches, turns
+        # that failed before persistence) must not land on this turn's
+        # messages. A tool-response turn keeps the list: media a background
+        # tool sent while finishing is stamped on that turn's answer.
+        reset_turn_media(interface=interface)
 
     if (
         not user_text_message
