@@ -121,10 +121,7 @@ async def _generate_via_service(
     provider: Any,
     provider_name: str,
     model: str,
-    quality: str | None = None,
-    resolution: str | None = None,
-    aspect_ratio: str | None = None,
-    images: list[tuple[bytes, str]] | None = None,
+    **overrides: Any,
 ) -> list[str] | list[BytesIO]:
     """Run the real service-layer generate_image against a real provider instance.
 
@@ -132,14 +129,16 @@ async def _generate_via_service(
         provider: Real provider instance to register under ``provider_name``.
         provider_name: Provider name the user selected.
         model: Image model requested for the call.
-        quality: Optional per-call quality override.
-        resolution: Optional per-call resolution override.
-        aspect_ratio: Optional per-call aspect ratio override.
-        images: Optional reference images for the edit path.
+        overrides: Optional per-call parameters forwarded to the tool: ``quality``,
+            ``resolution``, ``aspect_ratio`` and ``images``.
 
     Returns:
         The provider result as returned by the service layer.
     """
+    quality = overrides.get("quality")
+    resolution = overrides.get("resolution")
+    aspect_ratio = overrides.get("aspect_ratio")
+    images = overrides.get("images")
     user = Mock()
     user.providers.get = Mock(return_value=provider)
     db = Mock()
