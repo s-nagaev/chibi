@@ -133,7 +133,7 @@ class ImageCapability:
         Returns:
             True if the tier is in the family's supported tiers.
         """
-        return self._canonical_tier(tier) in self.resolution_tiers
+        return self.canonical_tier(tier) in self.resolution_tiers
 
     def supports_aspect(self, aspect: str) -> bool:
         """Check whether an aspect-ratio string is in the family's enum.
@@ -162,7 +162,7 @@ class ImageCapability:
         except ValueError:
             return False
 
-    def _canonical_tier(self, tier: str) -> str:
+    def canonical_tier(self, tier: str) -> str:
         """Normalize a tier label to the canonical form used in the registry.
 
         Args:
@@ -417,25 +417,26 @@ def normalize_aspect(
         be sent) and warnings for the caller to log.
     """
     if capability is None:
-        if aspect is None:
-            return None, ()
-        return None, (f"Unknown provider/model: per-call aspect {aspect!r} ignored",)
+        warning = () if aspect is None else (f"Unknown provider/model: per-call aspect {aspect!r} ignored",)
+        return None, warning
     if aspect is None:
         return capability.default_aspect, ()
     ratio = _parse_aspect_ratio(aspect)
     if ratio is None:
         return capability.default_aspect, (f"Malformed aspect {aspect!r}; using default {capability.default_aspect!r}",)
     if capability.aspect_ratios is not None:
-        if capability.supports_aspect(aspect.strip()):
-            return aspect.strip(), ()
+        supported = capability.supports_aspect(aspect.strip())
+    else:
+        low, high = capability.aspect_range or (0.0, float("inf"))
+        supported = low <= ratio <= high
+    if supported:
+        return aspect.strip(), ()
+    if capability.aspect_ratios is not None:
         best = min(
             capability.aspect_ratios,
             key=lambda candidate: abs((_parse_aspect_ratio(candidate) or 1.0) - ratio) / ratio,
         )
         return best, (f"Aspect {aspect!r} is not supported by {capability.family}; using closest {best!r}",)
-    low, high = capability.aspect_range or (0.0, float("inf"))
-    if low <= ratio <= high:
-        return aspect.strip(), ()
     clamped = min(max(ratio, low), high)
     canonical = _canonical_aspect_from_ratio(clamped)
     return canonical, (f"Aspect {aspect!r} is out of range for {capability.family}; clamped to {canonical!r}",)
@@ -483,6 +484,66 @@ def validate_size(
     return tuple(issues)
 
 
+def _clamp_aspect_to_range(
+    capability: ImageCapability,
+    aspect: str,
+    ratio: float,
+    warnings: list[str],
+) -> tuple[str, float]:
+    """Clamp an aspect ratio into the family's continuous aspect range.
+
+    Args:
+        capability: Target capability.
+        aspect: Effective aspect string.
+        ratio: Numeric aspect ratio.
+        warnings: Caller-owned warning list to extend.
+
+    Returns:
+        A (aspect, ratio) pair, canonicalized when a clamp was needed.
+    """
+    if capability.aspect_range is None:
+        return aspect, ratio
+    low, high = capability.aspect_range
+    if low <= ratio <= high:
+        return aspect, ratio
+    clamped = min(max(ratio, low), high)
+    canonical = _canonical_aspect_from_ratio(clamped)
+    warnings.append(f"Aspect {aspect!r} out of range for {capability.family}; clamped to {canonical!r}")
+    return canonical, clamped
+
+
+def _scale_sides_to_max(
+    capability: ImageCapability,
+    long_side: int,
+    short_side: int,
+    warnings: list[str],
+) -> tuple[int, int]:
+    """Scale both sides down together when the derived short side exceeds the cap.
+
+    Args:
+        capability: Target capability.
+        long_side: Long side in pixels.
+        short_side: Short side in pixels.
+        warnings: Caller-owned warning list to extend.
+
+    Returns:
+        A (long_side, short_side) pair scaled to the family maximum.
+    """
+    if capability.max_side is None or max(long_side, short_side) <= capability.max_side:
+        return long_side, short_side
+    # The derived short side of a portrait ratio can exceed the family's
+    # per-side maximum (e.g. 2K + 9:16 with a 2048px cap). Scale both sides
+    # down together, keeping the ratio and the side multiple.
+    scale = capability.max_side / max(long_side, short_side)
+    scaled_long = _clamp_to_multiple(int(long_side * scale), capability.side_multiple)
+    scaled_short = _clamp_to_multiple(int(short_side * scale), capability.side_multiple)
+    warnings.append(
+        f"Sides {long_side}x{short_side} exceed max side {capability.max_side}px"
+        f" for {capability.family}; scaled to {scaled_long}x{scaled_short}",
+    )
+    return scaled_long, scaled_short
+
+
 def _combine_aspect_and_tier(
     capability: ImageCapability,
     aspect: str,
@@ -506,14 +567,7 @@ def _combine_aspect_and_tier(
     """
     warnings: list[str] = []
     ratio = _parse_aspect_ratio(aspect) or 1.0
-    if capability.aspect_range is not None:
-        low, high = capability.aspect_range
-        if not low <= ratio <= high:
-            clamped = min(max(ratio, low), high)
-            canonical = _canonical_aspect_from_ratio(clamped)
-            warnings.append(f"Aspect {aspect!r} out of range for {capability.family}; clamped to {canonical!r}")
-            aspect = canonical
-            ratio = clamped
+    aspect, ratio = _clamp_aspect_to_range(capability, aspect, ratio, warnings)
     long_side = TIER_LONG_SIDES.get(tier, 2048)
     if capability.max_side is not None and long_side > capability.max_side:
         warnings.append(
@@ -532,18 +586,7 @@ def _combine_aspect_and_tier(
     short_side = _clamp_to_multiple(round(long_side / ratio), capability.side_multiple)
     if capability.min_side is not None:
         short_side = max(short_side, capability.min_side)
-    if capability.max_side is not None and max(long_side, short_side) > capability.max_side:
-        # The derived short side of a portrait ratio can exceed the family's
-        # per-side maximum (e.g. 2K + 9:16 with a 2048px cap). Scale both sides
-        # down together, keeping the ratio and the side multiple.
-        scale = capability.max_side / max(long_side, short_side)
-        scaled_long = _clamp_to_multiple(int(long_side * scale), capability.side_multiple)
-        scaled_short = _clamp_to_multiple(int(short_side * scale), capability.side_multiple)
-        warnings.append(
-            f"Sides {long_side}x{short_side} exceed max side {capability.max_side}px"
-            f" for {capability.family}; scaled to {scaled_long}x{scaled_short}",
-        )
-        long_side, short_side = scaled_long, scaled_short
+    long_side, short_side = _scale_sides_to_max(capability, long_side, short_side, warnings)
     width, height = _fit_pixels(
         long_side,
         short_side,
@@ -556,6 +599,169 @@ def _combine_aspect_and_tier(
             f"Aspect {aspect!r} at tier {tier} is not exactly representable; using {width}x{height}",
         )
     return width, height, tuple(warnings)
+
+
+def _parse_call_resolution(
+    value: str | None,
+    label: str,
+    warnings: list[str],
+) -> Resolution | None:
+    """Parse a resolution string, recording a warning and returning ``None`` on failure.
+
+    Args:
+        value: Resolution string (tier or ``WIDTHxHEIGHT``), or ``None``.
+        label: Human-readable parameter name used in the warning message.
+        warnings: Caller-owned warning list to extend.
+
+    Returns:
+        A parsed :class:`Resolution`, or ``None`` when the value is absent,
+        malformed or the ``auto`` sentinel.
+    """
+    if value is None:
+        return None
+    try:
+        parsed = parse_resolution(value)
+    except ValueError as error:
+        warnings.append(f"Invalid {label} {value!r}: {error}")
+        return None
+    if parsed.auto:
+        return None
+    return parsed
+
+
+def _resolve_explicit_size(
+    capability: ImageCapability,
+    parsed: Resolution | None,
+    aspect: str | None,
+    warnings: list[str],
+) -> ResolvedSize | None:
+    """Resolve an explicit ``WIDTHxHEIGHT`` resolution against a capability.
+
+    Args:
+        capability: Target capability.
+        parsed: Parsed per-call resolution, or ``None`` when absent.
+        aspect: Requested aspect override, ignored (with a warning) when an
+            explicit size wins.
+        warnings: Caller-owned warning list to extend.
+
+    Returns:
+        A :class:`ResolvedSize`, or ``None`` when the request is not an explicit
+        size or the family does not accept one.
+    """
+    if parsed is None or parsed.width is None or parsed.height is None:
+        return None
+    if aspect is not None:
+        warnings.append(f"Explicit size {parsed.raw!r} wins; aspect {aspect!r} ignored")
+    if not capability.accepts_explicit_size:
+        warnings.append(f"Explicit size is not supported by {capability.family}; ignored")
+        return None
+    width, height = parsed.width, parsed.height
+    if capability.aspect_range is not None:
+        ratio = width / height
+        low, high = capability.aspect_range
+        if not low <= ratio <= high:
+            warnings.append(
+                f"Explicit size {parsed.raw!r} has aspect outside range {low:g}-{high:g} for {capability.family}",
+            )
+    if capability.side_multiple > 1 and (width % capability.side_multiple or height % capability.side_multiple):
+        new_width = _clamp_to_multiple(width, capability.side_multiple)
+        new_height = _clamp_to_multiple(height, capability.side_multiple)
+        warnings.append(f"Size {width}x{height} rounded to {new_width}x{new_height} for {capability.family}")
+        width, height = new_width, new_height
+    fitted_width, fitted_height = _fit_pixels(
+        width,
+        height,
+        capability.side_multiple,
+        capability.min_pixels,
+        capability.max_pixels,
+    )
+    if (fitted_width, fitted_height) != (width, height):
+        warnings.append(
+            f"Size {width}x{height} fitted to {fitted_width}x{fitted_height} for {capability.family}",
+        )
+    width, height = fitted_width, fitted_height
+    if capability.min_side is not None and min(width, height) < capability.min_side:
+        warnings.append(
+            f"Side below minimum {capability.min_side}px for {capability.family}: {width}x{height}",
+        )
+    if capability.max_side is not None and max(width, height) > capability.max_side:
+        warnings.append(
+            f"Side above maximum {capability.max_side}px for {capability.family}: {width}x{height}",
+        )
+    return ResolvedSize(width=width, height=height, warnings=tuple(warnings))
+
+
+def _resolve_tier_size(
+    capability: ImageCapability,
+    parsed: Resolution | None,
+    effective_aspect: str | None,
+    warnings: list[str],
+) -> ResolvedSize | None:
+    """Resolve a tier resolution against a capability.
+
+    Args:
+        capability: Target capability.
+        parsed: Parsed per-call resolution, or ``None`` when absent.
+        effective_aspect: Aspect string produced by :func:`normalize_aspect`.
+        warnings: Caller-owned warning list to extend.
+
+    Returns:
+        A :class:`ResolvedSize`, or ``None`` when the request carries no tier.
+    """
+    if parsed is None or parsed.tier is None:
+        return None
+    canonical = capability.canonical_tier(parsed.tier)
+    if capability.combines_aspect_and_tier:
+        tier = canonical if canonical in TIER_LONG_SIDES else _downgrade_tier(canonical, capability)
+        if tier is None:
+            tier = capability.default_tier
+        if tier is None:
+            warnings.append(f"Tier {parsed.tier!r} is not supported by {capability.family}; ignored")
+            return ResolvedSize(aspect=effective_aspect, warnings=tuple(warnings))
+        width, height, combine_warnings = _combine_aspect_and_tier(capability, effective_aspect or "1:1", tier)
+        warnings.extend(combine_warnings)
+        return ResolvedSize(width=width, height=height, aspect=effective_aspect, warnings=tuple(warnings))
+    if not capability.supports_tier(canonical):
+        fallback = _downgrade_tier(canonical, capability) or capability.default_tier
+        if fallback is None or fallback == canonical:
+            warnings.append(f"Tier {parsed.tier!r} is not supported by {capability.family}; ignored")
+            return ResolvedSize(aspect=effective_aspect, warnings=tuple(warnings))
+        warnings.append(
+            f"Tier {canonical!r} is not supported by {capability.family}; downgraded to {fallback!r}",
+        )
+        tier = fallback
+    else:
+        tier = canonical
+    return ResolvedSize(tier=tier, aspect=effective_aspect, warnings=tuple(warnings))
+
+
+def _resolve_default_size(
+    capability: ImageCapability,
+    effective_aspect: str | None,
+    warnings: list[str],
+) -> ResolvedSize:
+    """Fall back to the capability's default tier when no size was requested.
+
+    Args:
+        capability: Target capability.
+        effective_aspect: Aspect string produced by :func:`normalize_aspect`.
+        warnings: Caller-owned warning list to extend.
+
+    Returns:
+        A :class:`ResolvedSize` for the family default.
+    """
+    tier = capability.default_tier
+    if tier and capability.resolution_tiers:
+        if capability.combines_aspect_and_tier:
+            width, height, combine_warnings = _combine_aspect_and_tier(
+                capability,
+                effective_aspect or "1:1",
+                tier,
+            )
+            warnings.extend(combine_warnings)
+            return ResolvedSize(width=width, height=height, aspect=effective_aspect, warnings=tuple(warnings))
+        return ResolvedSize(tier=tier, aspect=effective_aspect, warnings=tuple(warnings))
+    return ResolvedSize(aspect=effective_aspect, warnings=tuple(warnings))
 
 
 def resolve_size(
@@ -590,100 +796,17 @@ def resolve_size(
     warnings: list[str] = []
     effective_aspect, aspect_warnings = normalize_aspect(aspect, capability)
     warnings.extend(aspect_warnings)
-    parsed: Resolution | None = None
-    if resolution is not None:
-        try:
-            parsed = parse_resolution(resolution)
-        except ValueError as error:
-            warnings.append(f"Invalid per-call resolution {resolution!r}: {error}")
-    if parsed is not None and parsed.auto:
-        parsed = None
-    if parsed is None and default_size is None:
-        default_size = capability.default_size
-    if parsed is None and default_size is not None:
-        try:
-            parsed = parse_resolution(default_size)
-        except ValueError as error:
-            warnings.append(f"Invalid default size {default_size!r}: {error}")
-    if parsed is not None and parsed.auto:
-        parsed = None
-    if parsed is not None and parsed.width is not None and parsed.height is not None:
-        if aspect is not None:
-            warnings.append(f"Explicit size {parsed.raw!r} wins; aspect {aspect!r} ignored")
-        if not capability.accepts_explicit_size:
-            warnings.append(f"Explicit size is not supported by {capability.family}; ignored")
-        else:
-            width, height = parsed.width, parsed.height
-            if capability.aspect_range is not None:
-                ratio = width / height
-                low, high = capability.aspect_range
-                if not low <= ratio <= high:
-                    warnings.append(
-                        f"Explicit size {parsed.raw!r} has aspect outside range"
-                        f" {low:g}-{high:g} for {capability.family}",
-                    )
-            if capability.side_multiple > 1 and (width % capability.side_multiple or height % capability.side_multiple):
-                new_width = _clamp_to_multiple(width, capability.side_multiple)
-                new_height = _clamp_to_multiple(height, capability.side_multiple)
-                warnings.append(f"Size {width}x{height} rounded to {new_width}x{new_height} for {capability.family}")
-                width, height = new_width, new_height
-            fitted_width, fitted_height = _fit_pixels(
-                width,
-                height,
-                capability.side_multiple,
-                capability.min_pixels,
-                capability.max_pixels,
-            )
-            if (fitted_width, fitted_height) != (width, height):
-                warnings.append(
-                    f"Size {width}x{height} fitted to {fitted_width}x{fitted_height} for {capability.family}",
-                )
-            width, height = fitted_width, fitted_height
-            if capability.min_side is not None and min(width, height) < capability.min_side:
-                warnings.append(
-                    f"Side below minimum {capability.min_side}px for {capability.family}: {width}x{height}",
-                )
-            if capability.max_side is not None and max(width, height) > capability.max_side:
-                warnings.append(
-                    f"Side above maximum {capability.max_side}px for {capability.family}: {width}x{height}",
-                )
-            return ResolvedSize(width=width, height=height, warnings=tuple(warnings))
-    if parsed is not None and parsed.tier is not None:
-        canonical = capability._canonical_tier(parsed.tier)
-        if capability.combines_aspect_and_tier:
-            tier = canonical if canonical in TIER_LONG_SIDES else _downgrade_tier(canonical, capability)
-            if tier is None:
-                tier = capability.default_tier
-            if tier is None:
-                warnings.append(f"Tier {parsed.tier!r} is not supported by {capability.family}; ignored")
-                return ResolvedSize(aspect=effective_aspect, warnings=tuple(warnings))
-            width, height, combine_warnings = _combine_aspect_and_tier(capability, effective_aspect or "1:1", tier)
-            warnings.extend(combine_warnings)
-            return ResolvedSize(width=width, height=height, aspect=effective_aspect, warnings=tuple(warnings))
-        if not capability.supports_tier(canonical):
-            fallback = _downgrade_tier(canonical, capability) or capability.default_tier
-            if fallback is None or fallback == canonical:
-                warnings.append(f"Tier {parsed.tier!r} is not supported by {capability.family}; ignored")
-                return ResolvedSize(aspect=effective_aspect, warnings=tuple(warnings))
-            warnings.append(
-                f"Tier {canonical!r} is not supported by {capability.family}; downgraded to {fallback!r}",
-            )
-            tier = fallback
-        else:
-            tier = canonical
-        return ResolvedSize(tier=tier, aspect=effective_aspect, warnings=tuple(warnings))
-    if capability.default_tier and capability.resolution_tiers:
-        tier = capability.default_tier
-        if capability.combines_aspect_and_tier:
-            width, height, combine_warnings = _combine_aspect_and_tier(
-                capability,
-                effective_aspect or "1:1",
-                tier,
-            )
-            warnings.extend(combine_warnings)
-            return ResolvedSize(width=width, height=height, aspect=effective_aspect, warnings=tuple(warnings))
-        return ResolvedSize(tier=tier, aspect=effective_aspect, warnings=tuple(warnings))
-    return ResolvedSize(aspect=effective_aspect, warnings=tuple(warnings))
+    parsed = _parse_call_resolution(resolution, "per-call resolution", warnings)
+    if parsed is None:
+        default_size = capability.default_size if default_size is None else default_size
+        parsed = _parse_call_resolution(default_size, "default size", warnings)
+    explicit = _resolve_explicit_size(capability, parsed, aspect, warnings)
+    if explicit is not None:
+        return explicit
+    tiered = _resolve_tier_size(capability, parsed, effective_aspect, warnings)
+    if tiered is not None:
+        return tiered
+    return _resolve_default_size(capability, effective_aspect, warnings)
 
 
 def resolve_image_params(
