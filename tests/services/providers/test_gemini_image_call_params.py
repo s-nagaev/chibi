@@ -8,8 +8,8 @@ import pytest
 from loguru import logger
 
 from chibi.config import gpt_settings
+from chibi.services.image_capabilities import ImageGenParams
 from chibi.services.providers.gemini_native import Gemini
-from chibi.services.providers.image_capabilities import ImageGenParams
 
 TEST_TOKEN = "test-token-for-image-params"
 

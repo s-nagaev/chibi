@@ -2,7 +2,7 @@
 
 import pytest
 
-from chibi.services.providers.image_capabilities import (
+from chibi.services.image_capabilities import (
     GEMINI_ASPECTS_BASE,
     GEMINI_ASPECTS_EXTENDED,
     GPT_IMAGE_PRESETS,

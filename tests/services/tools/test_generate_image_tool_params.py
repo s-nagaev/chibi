@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from chibi.services.providers.image_capabilities import TOOL_ASPECT_OPTIONS, TOOL_QUALITY_OPTIONS
+from chibi.services.image_capabilities import TOOL_ASPECT_OPTIONS, TOOL_QUALITY_OPTIONS
 from chibi.services.providers.tools import media
 from chibi.services.providers.tools.media import GenerateImageTool
 

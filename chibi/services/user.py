@@ -2476,7 +2476,7 @@ async def generate_image(
             ),
         )
 
-    from chibi.services.providers.image_capabilities import ImageGenParams  # Circular import avoidance
+    from chibi.services.image_capabilities import ImageGenParams  # Circular import avoidance
 
     image_params = ImageGenParams(quality=quality, resolution=resolution, aspect=aspect_ratio)
     result = await provider.get_images(prompt=prompt, model=selected_model, images=images, image_params=image_params)

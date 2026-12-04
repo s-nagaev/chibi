@@ -5,7 +5,7 @@ from openai import NOT_GIVEN, Omit, omit
 from openai.types import ImagesResponse, ReasoningEffort
 
 from chibi.config import gpt_settings
-from chibi.services.providers.image_capabilities import ImageGenParams, resolve_image_params
+from chibi.services.image_capabilities import ImageGenParams, resolve_image_params
 from chibi.services.providers.provider import OpenAIFriendlyProvider
 
 

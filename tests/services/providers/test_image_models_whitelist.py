@@ -11,8 +11,8 @@ from chibi.exceptions import ModelNotAllowedError
 from chibi.interfaces.interface import UserInterface
 from chibi.schemas.app import ModelChangeSchema
 from chibi.services.bot import handle_image_generation
+from chibi.services.image_capabilities import ImageGenParams
 from chibi.services.providers.alibaba import Alibaba
-from chibi.services.providers.image_capabilities import ImageGenParams
 from chibi.services.providers.openai import OpenAI
 from chibi.services.providers.provider import OpenAIFriendlyProvider
 from chibi.services.providers.tools import media

@@ -10,12 +10,12 @@ from openai.types.shared_params import FunctionDefinition
 from chibi.config import gpt_settings, telegram_settings
 from chibi.interfaces.interface import UserInterface
 from chibi.schemas.app import ModelChangeSchema
-from chibi.services.providers.constants.suno import POLLING_ATTEMPTS_WAIT_BETWEEN
-from chibi.services.providers.image_capabilities import (
+from chibi.services.image_capabilities import (
     TOOL_ASPECT_OPTIONS,
     TOOL_QUALITY_OPTIONS,
     get_capability,
 )
+from chibi.services.providers.constants.suno import POLLING_ATTEMPTS_WAIT_BETWEEN
 from chibi.services.providers.tools.exceptions import ToolException
 from chibi.services.providers.tools.tool import ChibiTool
 from chibi.services.providers.tools.utils import AdditionalOptions, download

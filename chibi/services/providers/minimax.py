@@ -9,7 +9,7 @@ from loguru import logger
 from chibi.config import gpt_settings
 from chibi.exceptions import NoApiKeyProvidedError, NoModelSelectedError, NoResponseError, ServiceResponseError
 from chibi.schemas.app import ModelChangeSchema, VideoResult
-from chibi.services.providers.image_capabilities import ImageGenParams, resolve_image_params
+from chibi.services.image_capabilities import ImageGenParams, resolve_image_params
 from chibi.services.providers.provider import AnthropicFriendlyProvider, download_media
 
 

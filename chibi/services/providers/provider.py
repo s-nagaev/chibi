@@ -101,8 +101,8 @@ from chibi.schemas.app import (
 )
 from chibi.services import context_measurement
 from chibi.services.context_note import attach_context_note
+from chibi.services.image_capabilities import ImageGenParams, resolve_image_params
 from chibi.services.metrics import MetricsService
-from chibi.services.providers.image_capabilities import ImageGenParams, resolve_image_params
 from chibi.services.providers.streaming import (
     AckSentinelStreamSession,
     SayAnswerDeltaStreamer,

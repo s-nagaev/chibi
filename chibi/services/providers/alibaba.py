@@ -12,7 +12,7 @@ from loguru import logger
 from chibi.config import gpt_settings
 from chibi.exceptions import NoModelSelectedError, NoResponseError, ServiceResponseError
 from chibi.schemas.app import ModelChangeSchema, VideoResult
-from chibi.services.providers.image_capabilities import ImageGenParams, resolve_image_params
+from chibi.services.image_capabilities import ImageGenParams, resolve_image_params
 from chibi.services.providers.provider import OpenAIFriendlyProvider, download_media
 
 dashscope.base_http_api_url = "https://dashscope-intl.aliyuncs.com/api/v1"

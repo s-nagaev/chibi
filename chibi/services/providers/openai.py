@@ -24,8 +24,8 @@ from chibi.models import FunctionSchema, Message, ToolSchema, User
 from chibi.schemas.app import ChatResponseSchema, UsageSchema, VisionResultSchema
 from chibi.services import context_measurement
 from chibi.services.context_note import attach_context_note
+from chibi.services.image_capabilities import ImageGenParams
 from chibi.services.metrics import MetricsService
-from chibi.services.providers.image_capabilities import ImageGenParams
 from chibi.services.providers.provider import OpenAIFriendlyProvider
 from chibi.services.providers.streaming import (
     AckSentinelStreamSession,

@@ -62,8 +62,8 @@ from chibi.models import Message, User
 from chibi.schemas.app import ChatResponseSchema, ModelChangeSchema, ModeratorsAnswer, VisionResultSchema
 from chibi.services import context_measurement
 from chibi.services.context_note import attach_context_note
+from chibi.services.image_capabilities import ImageGenParams, get_capability, resolve_image_params
 from chibi.services.metrics import MetricsService
-from chibi.services.providers.image_capabilities import ImageGenParams, get_capability, resolve_image_params
 from chibi.services.providers.provider import RestApiFriendlyProvider
 from chibi.services.providers.streaming import (
     AckSentinelStreamSession,

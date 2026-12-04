@@ -10,9 +10,9 @@ from loguru import logger
 from openai import omit
 
 from chibi.config import gpt_settings
+from chibi.services.image_capabilities import ImageGenParams
 from chibi.services.providers.alibaba import Alibaba
 from chibi.services.providers.grok import Grok
-from chibi.services.providers.image_capabilities import ImageGenParams
 from chibi.services.providers.minimax import Minimax
 from chibi.services.providers.zhipuai import ZhipuAI
 

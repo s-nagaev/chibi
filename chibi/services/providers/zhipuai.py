@@ -8,7 +8,7 @@ from loguru import logger
 from chibi.config import gpt_settings
 from chibi.exceptions import NoModelSelectedError, NoResponseError, ServiceResponseError
 from chibi.schemas.app import ModelChangeSchema, VideoResult
-from chibi.services.providers.image_capabilities import (
+from chibi.services.image_capabilities import (
     ZHIPU_DEFAULT_IMAGE_SIZE,
     ImageGenParams,
     get_capability,

@@ -10,7 +10,7 @@ import pytest
 from loguru import logger
 
 from chibi.config import gpt_settings
-from chibi.services.providers.image_capabilities import ImageGenParams, get_capability
+from chibi.services.image_capabilities import ImageGenParams, get_capability
 from chibi.services.providers.openai import OpenAI
 
 TEST_TOKEN = "test-token-for-image-params"
@@ -302,7 +302,7 @@ def test_registry_matches_dated_gpt_image_2_snapshot() -> None:
     capability = get_capability("OpenAI", "gpt-image-2-2026-04-21")
     assert capability is not None
     assert capability.family == "gpt-image-2"
-    from chibi.services.providers.image_capabilities import QualityLevel
+    from chibi.services.image_capabilities import QualityLevel
 
     assert QualityLevel.XHIGH not in capability.quality_levels
     assert QualityLevel.MAX not in capability.quality_levels
@@ -310,7 +310,7 @@ def test_registry_matches_dated_gpt_image_2_snapshot() -> None:
 
 def test_registry_gpt_image_2_5_supports_xhigh_and_max() -> None:
     """The gpt-image-2.5/2.6 family exposes the full quality ladder."""
-    from chibi.services.providers.image_capabilities import QualityLevel
+    from chibi.services.image_capabilities import QualityLevel
 
     capability = get_capability("OpenAI", "gpt-image-2.5-sunburst")
     assert capability is not None

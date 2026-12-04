@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 
 from chibi.services.bot import handle_image_generation
-from chibi.services.providers.image_capabilities import ImageGenParams
+from chibi.services.image_capabilities import ImageGenParams
 from chibi.services.providers.tools.media import GetAvailableImageModelsTool
 from chibi.services.user import generate_image
 
