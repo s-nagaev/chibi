@@ -142,3 +142,17 @@ class SchedulerJobError(Exception):
 
     def __repr__(self) -> str:
         return self.__str__()
+
+
+class AttachmentValidationError(ValueError):
+    """An upload or attachment failed validation (path, size, mime or count)."""
+
+    def __init__(self, detail: str) -> None:
+        self.detail = detail
+        super().__init__(detail)
+
+    def __str__(self) -> str:
+        return f"{self.__class__.__name__}(detail={self.detail!r})"
+
+    def __repr__(self) -> str:
+        return self.__str__()
