@@ -184,42 +184,6 @@ async def test_gemini_content_model_without_images_keeps_prompt_only_contents(
     assert result[0].getvalue() == b"generated-bytes"
 
 
-@pytest.mark.asyncio
-async def test_gemini_imagen_model_rejects_reference_images(
-    gemini_models: _FakeGeminiModels,
-) -> None:
-    """Reference images for an imagen model raise ServiceResponseError before any SDK call."""
-    provider = Gemini(token=TEST_TOKEN)
-
-    with pytest.raises(ServiceResponseError, match="imagen"):
-        await provider.get_images(
-            prompt="a cat", model="models/imagen-4.0-fast-generate-001", images=[(b"ref", "image/png")]
-        )
-
-    assert gemini_models.generate_images_calls == []
-    assert gemini_models.generate_content_calls == []
-
-
-@pytest.mark.asyncio
-async def test_gemini_imagen_model_without_images_uses_generate_images(
-    gemini_models: _FakeGeminiModels,
-) -> None:
-    """Without reference images the imagen path calls generate_images unchanged."""
-    provider = Gemini(token=TEST_TOKEN)
-    generated_image = MagicMock()
-    generated_image.image_bytes = b"imagen-bytes"
-    response = MagicMock()
-    response.images = [generated_image]
-    gemini_models.generate_images_response = response
-
-    result = await provider.get_images(prompt="a cat", model="models/imagen-4.0-fast-generate-001")
-
-    call = gemini_models.generate_images_calls[0]
-    assert call["prompt"] == "a cat"
-    assert call["model"] == "models/imagen-4.0-fast-generate-001"
-    assert result[0].getvalue() == b"imagen-bytes"
-
-
 @pytest.fixture(scope="function")
 def openai_client() -> Iterator[SimpleNamespace]:
     """Patch the AsyncOpenAI client factory and return the fake client namespace.

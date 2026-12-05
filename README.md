@@ -97,7 +97,7 @@ Beyond the single built-in `CustomOpenAI` instance, you can define additional na
 
 ### Multimodal providers (optional)
 
-- **Images:** Google (Imagen, Nano Banana), OpenAI (GPT Image), Alibaba (Qwen Image, Wan), xAI (Grok Imagine), ZhipuAI (GLM Image, CogView), MiniMax (Image-01), and any reseller-aggregator providing access to image generation models
+- **Images:** Google (Nano Banana), OpenAI (GPT Image), Alibaba (Qwen Image, Wan), xAI (Grok Imagine), ZhipuAI (GLM Image, CogView), MiniMax (Image-01), and any reseller-aggregator providing access to image generation models
 - **Video:** Alibaba (Wan), ZhipuAI (CogVideoX), MiniMax (Hailuo); the per-user monthly limit is configured via the `VIDEO_GENERATIONS_LIMIT` environment variable
 - **Music:** Suno, ElevenLabs Music
 - **Voice (TTS/STT):** ElevenLabs, OpenAI (GPT-4o Transcribe / TTS), Gemini (Transcribe), Together AI (Whisper, Kokoro), Xiaomi (MiMo TTS), StepFun (Step-Audio), Custom OpenAI-compatible (self-hosted)
@@ -201,7 +201,7 @@ Each provider requires its own API key. Here are the direct links:
 - **Alibaba** (Qwen, Wan): [modelstudio.console.alibabacloud.com](https://modelstudio.console.alibabacloud.com?tab=playground#/api-key)
 - **Anthropic** (Claude): [console.anthropic.com](https://console.anthropic.com/)
 - **DeepSeek**: [platform.deepseek.com](https://platform.deepseek.com/)
-- **Google** (Gemini, Nano Banana, Imagen, Voice): [aistudio.google.com/apikey](https://aistudio.google.com/app/apikey)
+- **Google** (Gemini, Nano Banana, Voice): [aistudio.google.com/apikey](https://aistudio.google.com/app/apikey)
 - **MiniMax** (Voice, MiniMax-M2.x): [minimax.io](https://www.minimax.io)
 - **Mistral AI**: [console.mistral.ai](https://console.mistral.ai/)
 - **Moonshot** (Kimi): [platform.moonshot.cn](https://platform.moonshot.cn/)
@@ -280,7 +280,7 @@ Connect Chibi to external tools and services (or build your own):
 If a tool can be exposed via MCP, Chibi can learn to use it.
 
 ### 🎨 Rich content generation
-- **Images:** Nano Banana, Imagen, Qwen, Wan, GPT Image, Grok Imagine, GLM Image
+- **Images:** Nano Banana, Qwen, Wan, GPT Image, Grok Imagine, GLM Image
 - **Video:** Wan (Alibaba), CogVideoX (ZhipuAI), Hailuo (MiniMax)
 - **Music:** Suno (including custom mode: style/lyrics/vocals)
 - **Voice:** transcription + text-to-speech (ElevenLabs, OpenAI)

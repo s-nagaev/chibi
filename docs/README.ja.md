@@ -99,7 +99,7 @@ Chibi は、単一の会話の中で複数プロバイダーを扱えます。�
 
 ### マルチモーダルプロバイダー（任意）
 
-- **画像:** Google（Imagen, Nano Banana）、OpenAI（GPT Image）、Alibaba（Qwen Image, Wan）、xAI（Grok Imagine）、ZhipuAI（GLM Image, CogView）、MiniMax（Image-01）、および画像生成モデルへのアクセスを提供するあらゆるリセラー／アグリゲーター
+- **画像:** Google（Nano Banana）、OpenAI（GPT Image）、Alibaba（Qwen Image, Wan）、xAI（Grok Imagine）、ZhipuAI（GLM Image, CogView）、MiniMax（Image-01）、および画像生成モデルへのアクセスを提供するあらゆるリセラー／アグリゲーター
 - **動画:** Alibaba（Wan）、ZhipuAI（CogVideoX）、MiniMax（Hailuo）。ユーザーごとの月間上限は環境変数 `VIDEO_GENERATIONS_LIMIT` で設定できます
 - **音楽:** Suno、ElevenLabs Music
 - **音声（TTS/STT）:** ElevenLabs、OpenAI（GPT-4o Transcribe / TTS）、Gemini（Transcribe）、Together AI（Whisper, Kokoro）、Xiaomi（MiMo TTS）、StepFun（Step-Audio）、カスタムOpenAI互換エンドポイント（セルフホスト）
@@ -200,7 +200,7 @@ docker-compose up -d
 - **Alibaba** (Qwen, Wan): [modelstudio.console.alibabacloud.com](https://modelstudio.console.alibabacloud.com?tab=playground#/api-key)
 - **Anthropic** (Claude): [console.anthropic.com](https://console.anthropic.com/)
 - **DeepSeek**: [platform.deepseek.com](https://platform.deepseek.com/)
-- **Google** (Gemini, Nano Banana, Imagen, Voice): [aistudio.google.com/apikey](https://aistudio.google.com/app/apikey)
+- **Google** (Gemini, Nano Banana, Voice): [aistudio.google.com/apikey](https://aistudio.google.com/app/apikey)
 - **MiniMax** (Voice, MiniMax-M2.x): [minimax.io](https://www.minimax.io)
 - **Mistral AI**: [console.mistral.ai](https://console.mistral.ai/)
 - **Moonshot** (Kimi): [platform.moonshot.cn](https://platform.moonshot.cn/)
@@ -279,7 +279,7 @@ Chibi を外部ツールやサービスに接続できます（または自作�
 MCP 経由で公開できるツールであれば、Chibi は使い方を学習して活用できます。
 
 ### 🎨 リッチなコンテンツ生成
-- **画像:** Nano Banana、Imagen、Qwen、Wan、GPT Image、Grok Imagine、GLM Image
+- **画像:** Nano Banana、Qwen、Wan、GPT Image、Grok Imagine、GLM Image
 - **動画:** Wan（Alibaba）、CogVideoX（ZhipuAI）、Hailuo（MiniMax）
 - **音楽:** Suno（カスタムモード: スタイル/歌詞/ボーカル指定を含む）
 - **音声:** 文字起こし + テキスト読み上げ（ElevenLabs、OpenAI）
