@@ -10,6 +10,11 @@ from openai.types.shared_params import FunctionDefinition
 from chibi.config import gpt_settings, telegram_settings
 from chibi.interfaces.interface import UserInterface
 from chibi.schemas.app import ModelChangeSchema
+from chibi.services.image_capabilities import (
+    TOOL_ASPECT_OPTIONS,
+    TOOL_QUALITY_OPTIONS,
+    get_capability,
+)
 from chibi.services.providers.constants.suno import POLLING_ATTEMPTS_WAIT_BETWEEN
 from chibi.services.providers.tools.exceptions import ToolException
 from chibi.services.providers.tools.tool import ChibiTool
@@ -68,6 +73,30 @@ class TextToSpeechTool(ChibiTool):
         return {"detail": "Audio was successfully sent."}
 
 
+def _capability_hints(info: "ModelChangeSchema") -> dict[str, Any] | None:
+    """Build per-model capability hints from the image capability registry.
+
+    Args:
+        info: Model listing entry carrying the provider and model names.
+
+    Returns:
+        A dict with the supported quality levels, resolution tiers, maximum
+        resolution side and aspect options, or None for models outside the
+        registry (which ignore per-call parameters).
+    """
+    capability = get_capability(provider=info.provider, model=info.name)
+    if capability is None:
+        return None
+    return {
+        "family": capability.family,
+        "quality": sorted(quality.value for quality in capability.quality_levels),
+        "resolution_tiers": list(capability.resolution_tiers),
+        "max_resolution_side_px": capability.max_side,
+        "aspect_ratios": list(capability.aspect_ratios) if capability.aspect_ratios is not None else None,
+        "aspect_range": list(capability.aspect_range) if capability.aspect_range is not None else None,
+    }
+
+
 class GetAvailableImageModelsTool(ChibiTool):
     register = True
     definition = ChatCompletionToolParam(
@@ -97,7 +126,11 @@ class GetAvailableImageModelsTool(ChibiTool):
         data: list[ModelChangeSchema] = await get_models_available(user_id=user_id, image_generation=True)
 
         return {
-            "available_models": [info.model_dump(include={"provider", "name", "display_name"}) for info in data],
+            "available_models": [
+                info.model_dump(include={"provider", "name", "display_name"})
+                | {"capabilities": _capability_hints(info)}
+                for info in data
+            ],
         }
 
 
@@ -186,13 +219,18 @@ class GenerateImageTool(ChibiTool):
             name="generate_image",
             description=(
                 "Generate image using one of the available models. You won’t see the image itself, only a message "
-                "about whether the operation was successful or not. Check available providers and models first. "
-                "Use your knowledge to adapt the prompt for a specific model to achieve the best result. "
-                f"The aspect ratio ({gpt_settings.image_aspect_ratio}), size, and image quality are set globally "
-                "and cannot be changed via the prompt. Reference images may be passed via reference_file_ids "
-                "and/or reference_paths, but only models with image-to-image support accept them — the call "
-                "fails for models without image input support. Allowed image formats: PNG, JPEG, WebP; "
-                "maximum 10 reference images, 10 MB each."
+                "about whether the operation was successful or not. Check available providers and models first "
+                "(the listing includes per-model capability hints) and use your knowledge to adapt the prompt "
+                "for a specific model to achieve the best result. "
+                "Optional per-call parameters override the global defaults for this single call: "
+                f"'quality' ({', '.join(TOOL_QUALITY_OPTIONS)}), 'resolution' (a tier like '1K', '2K', '4K' "
+                "or an explicit pixel size like '1536x1024'), and 'aspect_ratio' (e.g. '16:9', '1:1'). "
+                "When omitted, the quality, size and aspect ratio configured globally are used. "
+                "Unsupported values and combinations degrade gracefully to the closest supported option "
+                "or the global default instead of failing the call. "
+                "Reference images may be passed via reference_file_ids and/or reference_paths, but only models "
+                "with image-to-image support accept them — the call fails for models without image input support. "
+                "Allowed image formats: PNG, JPEG, WebP; maximum 10 reference images, 10 MB each."
             ),
             parameters={
                 "type": "object",
@@ -200,6 +238,31 @@ class GenerateImageTool(ChibiTool):
                     "provider": {"type": "string", "description": "Provider name, i.e. 'Gemini'"},
                     "image_model": {"type": "string", "description": "Model name, i.e. 'dall-e-3'"},
                     "prompt": {"type": "string", "description": "Image generation prompt. English recommended"},
+                    "quality": {
+                        "type": "string",
+                        "enum": list(TOOL_QUALITY_OPTIONS),
+                        "description": (
+                            "Per-call image quality override. Omit to use the global default. Unsupported "
+                            "levels are downgraded to the closest supported one."
+                        ),
+                    },
+                    "resolution": {
+                        "type": "string",
+                        "description": (
+                            "Per-call resolution override: a tier ('1K', '2K', '4K') or an explicit pixel size "
+                            "('1536x1024'). Omit to use the global default. An explicit pixel size wins over "
+                            "aspect_ratio; unsupported values degrade gracefully."
+                        ),
+                    },
+                    "aspect_ratio": {
+                        "type": "string",
+                        "enum": list(TOOL_ASPECT_OPTIONS),
+                        "description": (
+                            "Per-call aspect ratio override (e.g. '16:9', '1:1'). Omit to use the global "
+                            "default. Ignored when an explicit pixel resolution is given; unsupported values "
+                            "degrade to the closest supported one."
+                        ),
+                    },
                     "reference_file_ids": {
                         "type": "array",
                         "items": {"type": "string"},
@@ -306,6 +369,9 @@ class GenerateImageTool(ChibiTool):
         prompt: str,
         interface: UserInterface,
         images: list[tuple[bytes, str]] | None = None,
+        quality: str | None = None,
+        resolution: str | None = None,
+        aspect_ratio: str | None = None,
     ) -> None:
         """Generate an image and send it to the user.
 
@@ -316,9 +382,19 @@ class GenerateImageTool(ChibiTool):
             interface: User interface bound to the current request.
             images: Optional reference images as (bytes, mime) tuples for models with
                 image-to-image support.
+            quality: Optional per-call quality override.
+            resolution: Optional per-call resolution override (tier or WxH string).
+            aspect_ratio: Optional per-call aspect ratio override.
         """
         generated_images = await generate_image(
-            interface=interface, provider_name=provider, model=model, prompt=prompt, images=images
+            interface=interface,
+            provider_name=provider,
+            model=model,
+            prompt=prompt,
+            images=images,
+            quality=quality,
+            resolution=resolution,
+            aspect_ratio=aspect_ratio,
         )
         await interface.send_images(images=generated_images)
         return None
@@ -331,6 +407,9 @@ class GenerateImageTool(ChibiTool):
         prompt: str,
         reference_file_ids: list[str] | None = None,
         reference_paths: list[str] | None = None,
+        quality: str | None = None,
+        resolution: str | None = None,
+        aspect_ratio: str | None = None,
         **kwargs: Unpack[AdditionalOptions],
     ) -> dict[str, str]:
         """Generate an image, optionally based on reference images, and send it to the user.
@@ -346,6 +425,12 @@ class GenerateImageTool(ChibiTool):
             reference_paths: Local filesystem paths of images used as reference input.
                 Requires filesystem access to be enabled. May be combined with
                 reference_file_ids.
+            quality: Optional per-call quality override ('auto', 'low', 'medium',
+                'high', 'xhigh', 'max'). Omitted means the global default.
+            resolution: Optional per-call resolution override (tier or 'WIDTHxHEIGHT').
+                Omitted means the global default.
+            aspect_ratio: Optional per-call aspect ratio override (e.g. '16:9').
+                Omitted means the global default.
             **kwargs: Additional options injected by the tool runner.
 
         Returns:
@@ -378,6 +463,9 @@ class GenerateImageTool(ChibiTool):
             prompt=prompt,
             interface=interface,
             images=images,
+            quality=quality,
+            resolution=resolution,
+            aspect_ratio=aspect_ratio,
         )
         return {"detail": "Image was successfully generated and sent to user."}
 

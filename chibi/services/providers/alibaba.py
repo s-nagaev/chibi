@@ -12,6 +12,7 @@ from loguru import logger
 from chibi.config import gpt_settings
 from chibi.exceptions import NoModelSelectedError, NoResponseError, ServiceResponseError
 from chibi.schemas.app import ModelChangeSchema, VideoResult
+from chibi.services.image_capabilities import ImageGenParams, resolve_image_params
 from chibi.services.providers.provider import OpenAIFriendlyProvider, download_media
 
 dashscope.base_http_api_url = "https://dashscope-intl.aliyuncs.com/api/v1"
@@ -41,8 +42,49 @@ class Alibaba(OpenAIFriendlyProvider):
             return choice.message.content
         return choice.message.content[0].get("image")
 
+    def _resolve_image_call_size(self, model: str, image_params: ImageGenParams | None) -> str:
+        """Resolve per-call image parameters into a DashScope ``size`` string.
+
+        ``None`` per-call params keep the current global behavior exactly: the
+        global ``image_size_alibaba`` string. Known capability families (the
+        qwen-image/wan-t2i models) resolve the params through the registry: an
+        explicit WxH is validated against the 512-2048px/4MP window, a resolution
+        tier is combined with the aspect ratio into concrete sides (scaled to the
+        per-side maximum when needed), and every degradation is logged as a
+        warning instead of raising. Alibaba has no quality parameter, so an
+        explicitly requested quality is ignored with a registry warning. Unknown
+        provider/model pairs fall back to the global size with a warning, never
+        raising.
+
+        Args:
+            model: The image model the request targets.
+            image_params: Raw per-call overrides, or ``None`` for global behavior.
+
+        Returns:
+            A ``"WIDTH*HEIGHT"`` size string for ``AioImageGeneration.call``.
+        """
+        if image_params is None:
+            return gpt_settings.image_size_alibaba
+        resolved = resolve_image_params(
+            provider=self.name,
+            model=model,
+            quality=image_params.quality,
+            resolution=image_params.resolution,
+            aspect=image_params.aspect,
+            default_size=gpt_settings.image_size_alibaba,
+        )
+        for warning in resolved.warnings:
+            logger.warning(warning)
+        if resolved.width is not None and resolved.height is not None:
+            return f"{resolved.width}*{resolved.height}"
+        return gpt_settings.image_size_alibaba
+
     async def get_images(
-        self, prompt: str, model: str | None = None, images: list[tuple[bytes, str]] | None = None
+        self,
+        prompt: str,
+        model: str | None = None,
+        images: list[tuple[bytes, str]] | None = None,
+        image_params: ImageGenParams | None = None,
     ) -> list[str]:
         """Generate images from a text prompt.
 
@@ -51,6 +93,10 @@ class Alibaba(OpenAIFriendlyProvider):
             model: Image model name. Defaults to the provider's default image model.
             images: Optional image input as (bytes, mime type) tuples. Not supported
                 by this provider.
+            image_params: Optional per-call quality/resolution/aspect overrides.
+                None keeps the current global-default behavior; provided values
+                are resolved through the capability registry (see
+                ``_resolve_image_call_size``).
 
         Returns:
             List of image URLs.
@@ -73,7 +119,7 @@ class Alibaba(OpenAIFriendlyProvider):
             model=model,
             messages=[message],
             n=number_of_images,
-            size=gpt_settings.image_size_alibaba,
+            size=self._resolve_image_call_size(model=model, image_params=image_params),
             prompt_extend=True,
             watermark=False,
         )

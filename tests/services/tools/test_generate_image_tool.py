@@ -108,6 +108,9 @@ async def test_file_id_resolution_passes_bytes_and_mime(mock_interface: Mock, ge
         model=CONTENT_MODEL,
         prompt="a cat",
         images=[(b"file-bytes", "image/jpeg")],
+        quality=None,
+        resolution=None,
+        aspect_ratio=None,
     )
 
 
@@ -128,6 +131,9 @@ async def test_reference_path_expands_tilde(
         model=CONTENT_MODEL,
         prompt="a cat",
         images=[(b"tilde-bytes", "image/png")],
+        quality=None,
+        resolution=None,
+        aspect_ratio=None,
     )
 
 
@@ -148,6 +154,9 @@ async def test_reference_path_resolves_relative(
         model=CONTENT_MODEL,
         prompt="a cat",
         images=[(b"relative-bytes", "image/png")],
+        quality=None,
+        resolution=None,
+        aspect_ratio=None,
     )
 
 
@@ -203,6 +212,9 @@ async def test_combined_file_ids_and_paths_preserve_order(
         model=CONTENT_MODEL,
         prompt="a cat",
         images=[(b"file-bytes", "image/jpeg"), (b"path-bytes", "image/png")],
+        quality=None,
+        resolution=None,
+        aspect_ratio=None,
     )
 
 
@@ -223,6 +235,9 @@ async def test_unknown_file_mime_falls_back_to_png(
         model=CONTENT_MODEL,
         prompt="a cat",
         images=[(b"mystery-bytes", "image/png")],
+        quality=None,
+        resolution=None,
+        aspect_ratio=None,
     )
 
 
@@ -319,5 +334,8 @@ async def test_no_reference_input_skips_capability_checks(
         model="dall-e-3",
         prompt="a cat",
         images=None,
+        quality=None,
+        resolution=None,
+        aspect_ratio=None,
     )
     get_user_mock.assert_not_awaited()

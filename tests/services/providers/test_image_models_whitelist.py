@@ -11,6 +11,7 @@ from chibi.exceptions import ModelNotAllowedError
 from chibi.interfaces.interface import UserInterface
 from chibi.schemas.app import ModelChangeSchema
 from chibi.services.bot import handle_image_generation
+from chibi.services.image_capabilities import ImageGenParams
 from chibi.services.providers.alibaba import Alibaba
 from chibi.services.providers.openai import OpenAI
 from chibi.services.providers.provider import OpenAIFriendlyProvider
@@ -211,7 +212,7 @@ async def test_thread_without_selection_uses_whitelisted_provider_default() -> N
     with patch("chibi.services.user.gpt_settings", _settings(image_models_whitelist=["image-allowed"])):
         result = await generate_image.__wrapped__(db, interface=interface, prompt="a cat")
 
-    provider.get_images.assert_awaited_once_with(prompt="a cat", model=None, images=None)
+    provider.get_images.assert_awaited_once_with(prompt="a cat", model=None, images=None, image_params=ImageGenParams())
     db.count_image.assert_awaited_once_with(42)
     assert result == ["https://example.com/result.png"]
 
@@ -260,7 +261,9 @@ async def test_whitelisted_model_is_generated() -> None:
             db, interface=interface, prompt="a cat", provider_name="OpenAI", model="image-allowed"
         )
 
-    provider.get_images.assert_awaited_once_with(prompt="a cat", model="image-allowed", images=None)
+    provider.get_images.assert_awaited_once_with(
+        prompt="a cat", model="image-allowed", images=None, image_params=ImageGenParams()
+    )
     assert result == ["https://example.com/result.png"]
 
 
@@ -274,7 +277,7 @@ async def test_generation_is_unrestricted_without_whitelist() -> None:
     with patch("chibi.services.user.gpt_settings", _settings()):
         result = await generate_image.__wrapped__(db, interface=interface, prompt="a cat")
 
-    provider.get_images.assert_awaited_once_with(prompt="a cat", model=None, images=None)
+    provider.get_images.assert_awaited_once_with(prompt="a cat", model=None, images=None, image_params=ImageGenParams())
     assert result == ["https://example.com/result.png"]
 
 
