@@ -149,11 +149,14 @@ async def test_result_frame_omits_usage_when_provider_reports_none() -> None:
 
 
 @pytest.mark.asyncio
-async def test_result_frame_usage_context_window_is_null_for_unknown_model(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Unknown models still report real token counts with a null window.
+async def test_result_frame_usage_context_window_falls_back_for_unknown_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unknown models still report real token counts with the fallback window.
 
-    Null stays null even when the clamp ceiling is tiny: an unknown model is
-    never replaced by the MAX_HISTORY_TOKENS value.
+    Even when the clamp ceiling is tiny, an unknown model is advertised at
+    MAX_HISTORY_TOKENS: the backend's effective compaction threshold for
+    models without a curated window is exactly that value.
     """
     monkeypatch.setattr(gpt_settings, "max_history_tokens", 50)
 
@@ -168,7 +171,7 @@ async def test_result_frame_usage_context_window_is_null_for_unknown_model(monke
         await instance._handle_message({"type": "initialize", "protocol_version": 1})
         await instance._handle_message(request("r3"))
         result = await wait_for_result(frames)
-        assert result["usage"] == {"input_tokens": 10, "output_tokens": 5, "context_window": None}
+        assert result["usage"] == {"input_tokens": 10, "output_tokens": 5, "context_window": 50}
     finally:
         stop_patches(patches)
 
@@ -219,11 +222,15 @@ def test_build_usage_payload_clamps_to_max_history_tokens() -> None:
     assert payload == {"input_tokens": 77, "output_tokens": 13, "context_window": gpt_settings.max_history_tokens}
 
 
-def test_build_usage_payload_null_window_survives_clamp() -> None:
-    """Unknown model: null context_window is emitted as-is, never clamped to a number."""
+def test_build_usage_payload_unknown_model_falls_back_to_max_history_tokens() -> None:
+    """Unknown model: context_window is the effective compaction threshold.
+
+    The backend compacts at MAX_HISTORY_TOKENS when no curated window exists,
+    so that value is the truthful ceiling for an unknown model.
+    """
     usage = CompletionUsage(prompt_tokens=77, completion_tokens=13, total_tokens=90)
     payload = build_usage_payload(usage=usage, provider="openai", model="definitely-not-a-model")
-    assert payload == {"input_tokens": 77, "output_tokens": 13, "context_window": None}
+    assert payload == {"input_tokens": 77, "output_tokens": 13, "context_window": gpt_settings.max_history_tokens}
 
 
 def test_build_usage_payload_returns_none_without_usage() -> None:

@@ -98,7 +98,9 @@ def build_usage_payload(
     ``MAX_HISTORY_TOKENS`` (default 200000), so the denominator the client
     sees must reflect that ceiling rather than the raw model window. When the
     backend has no curated context window for the model, ``context_window``
-    is null and stays null (no clamp possible, nothing fabricated).
+    falls back to ``MAX_HISTORY_TOKENS``: the backend's compaction threshold
+    for unknown models is exactly that value, so advertising it is not
+    fabrication (see ``chibi.services.user`` threshold logic).
 
     Args:
         usage: Usage object attached to the chat response, if the provider
@@ -122,9 +124,14 @@ def build_usage_payload(
     if provider and provider.lower() in ("anthropic", "minimax"):
         input_tokens += cache_creation + cache_read
     context_window = get_model_context_window(model)
-    if context_window is not None:
+    if context_window is None:
+        # Unknown model: the effective compaction ceiling IS max_history_tokens
+        # (see chibi.services.user threshold logic), so advertise it instead
+        # of null.
+        context_window = gpt_settings.max_history_tokens
+    else:
         # Effective ceiling: summarization triggers at MAX_HISTORY_TOKENS, so
-        # cap the advertised window there. Unknown models keep null.
+        # cap the advertised window there.
         context_window = min(context_window, gpt_settings.max_history_tokens)
     return {
         "input_tokens": input_tokens,
