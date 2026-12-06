@@ -18,7 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **ZhipuAI image models follow their own documented size windows and quality levels.** glm-image and the CogView family are separate registry entries: glm-image takes sides from 1024 to 2048 in steps of 32 (up to 2^22 pixels) and always renders at hd quality, while CogView keeps the 512 to 2048 window in steps of 16 (up to 2^21 pixels) and accepts both standard and hd. The `quality` parameter is now actually sent to the API with the documented defaults.
 - **MiniMax generated images are delivered as files instead of expiring links.** image-01 URLs stop working after 24 hours, so the image bytes are downloaded and returned in memory right after generation, the same way video results are handled.
 - **MiniMax image generation no longer forces prompt optimization.** The `prompt_optimizer` flag is omitted so the API default applies; automatic prompt rewriting would also defeat seed-based reproducibility.
+- **The Gemini default image model is Nano Banana again.** Google retired every Imagen model on 2026-08-17, so the previous default (`imagen-4.0-fast-generate-001`) hit a dead endpoint and image generation failed; the provider default is now `models/gemini-nano-banana-2.1`, and the unused `IMAGE_SIZE_IMAGEN` setting was removed from the generated configuration.
 - **The delegate tool takes the model target as a single `provider/model` string.** The new `provider_and_model` parameter matches case-insensitively and splits on the first slash; the legacy separate `provider_name` and `model_name` parameters are no longer accepted.
+
+### Removed
+- **The Imagen prompting skill ships no longer.** It guided prompt writing for a model Google shut down, so following it could only produce failing calls.
 
 ### Fixed
 - **MiniMax image generation without an explicit model no longer sends a null model.** The provider default `image-01` is used when no model is selected.

@@ -19,6 +19,7 @@ from google.genai.types import (
 from chibi.exceptions import ContextLengthExceededError, ServiceResponseError
 from chibi.models import Message, User
 from chibi.schemas.app import VisionResultSchema
+from chibi.services.image_capabilities import get_capability
 from chibi.services.providers.gemini_native import Gemini, get_google_model_capabilities
 
 # Sample PDF bytes for testing
@@ -588,3 +589,12 @@ async def test_gemma3_without_user_message_does_not_crash():
 def test_get_google_model_capabilities_resolution(model_name: str | None, expected: tuple[bool, bool]) -> None:
     """The capability table resolves families by longest boundary-respecting prefix."""
     assert get_google_model_capabilities(model_name) == expected
+
+
+def test_default_image_model_is_a_live_nano_banana_model() -> None:
+    """The default image model must be a live Nano Banana model, never the retired Imagen endpoint."""
+    assert Gemini.default_image_model == "models/gemini-nano-banana-2.1"
+    assert "imagen" not in Gemini.default_image_model.lower()
+    capability = get_capability("Gemini", Gemini.default_image_model)
+    assert capability is not None
+    assert capability.family == "gemini-nano-banana-2.1"

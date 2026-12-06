@@ -52,7 +52,7 @@ Every skill falls into one of three categories. Identify the category before wri
 ### 2. Domain Skill
 **Purpose:** Encode deep expertise about a specific tool, API, creative domain, or technical area.
 **Structure:** Longer (80–300+ lines). Includes examples, tables, checklists, and strategies.
-**Examples:** Suno music generation, Imagen prompting, Wan video prompting.
+**Examples:** Suno music generation, Nano Banana prompting, Wan video prompting.
 
 **Template:**
 ```markdown
