@@ -532,10 +532,56 @@ class TestResolveImageParams:
         assert params.tier == "1K"
         assert params.aspect == "16:9"
 
-    def test_zhipu_defaults(self) -> None:
+    def test_zhipu_glm_defaults(self) -> None:
         params = resolve_image_params("ZhipuAI", "glm-image")
-        assert (params.width, params.height) == (1728, 960)
+        assert (params.width, params.height) == (1280, 1280)
+        assert params.quality == "high"
         assert params.warnings == ()
+
+    def test_zhipu_cogview_defaults(self) -> None:
+        params = resolve_image_params("ZhipuAI", "cogview-4-250304")
+        assert (params.width, params.height) == (1024, 1024)
+        assert params.quality == "medium"
+        assert params.warnings == ()
+
+    def test_zhipu_glm_and_cogview_are_separate_families(self) -> None:
+        glm = get_capability("ZhipuAI", "glm-image")
+        cogview = get_capability("ZhipuAI", "cogview-4-250304")
+        assert glm is not None and cogview is not None
+        assert glm.family == "zhipu-glm-image"
+        assert cogview.family == "zhipu-cogview-image"
+        assert (glm.min_side, glm.max_side, glm.side_multiple, glm.max_pixels, glm.min_pixels) == (
+            1024,
+            2048,
+            32,
+            4_194_304,
+            1_048_576,
+        )
+        assert (cogview.min_side, cogview.max_side, cogview.side_multiple, cogview.max_pixels, cogview.min_pixels) == (
+            512,
+            2048,
+            16,
+            2_097_152,
+            262_144,
+        )
+
+    def test_zhipu_glm_accepts_2_pow_22_pixels(self) -> None:
+        params = resolve_image_params("ZhipuAI", "glm-image", resolution="2048x2048")
+        assert (params.width, params.height) == (2048, 2048)
+        assert params.warnings == ()
+
+    def test_zhipu_cogview_rejects_2_pow_22_pixels(self) -> None:
+        params = resolve_image_params("ZhipuAI", "cogview-4-250304", resolution="2048x2048")
+        assert params.width is not None and params.height is not None
+        assert params.width * params.height <= 2_097_152
+        assert any("fitted" in warning for warning in params.warnings)
+
+    def test_zhipu_glm_explicit_size_rounded_to_multiple_of_32(self) -> None:
+        params = resolve_image_params("ZhipuAI", "glm-image", resolution="1000x1000")
+        assert params.width is not None and params.height is not None
+        assert params.width % 32 == 0
+        assert params.height % 32 == 0
+        assert any("rounded" in warning for warning in params.warnings)
 
     def test_zhipu_explicit_size_validated(self) -> None:
         params = resolve_image_params("ZhipuAI", "glm-image", resolution="1024x1024")
@@ -553,15 +599,15 @@ class TestResolveImageParams:
         params = resolve_image_params("ZhipuAI", "glm-image", resolution="4000x4000")
         assert params.width is not None and params.height is not None
         assert params.width <= 2048 and params.height <= 2048
-        assert params.width * params.height <= 2_097_152
+        assert params.width * params.height <= 4_194_304
         assert any("fitted" in warning for warning in params.warnings)
 
     def test_zhipu_explicit_size_scaled_up_to_minimum(self) -> None:
         params = resolve_image_params("ZhipuAI", "glm-image", resolution="400x400")
         assert params.width is not None and params.height is not None
-        assert params.width >= 512 and params.height >= 512
-        assert params.width % 16 == 0
-        assert params.height % 16 == 0
+        assert params.width >= 1024 and params.height >= 1024
+        assert params.width % 32 == 0
+        assert params.height % 32 == 0
         assert any("fitted" in warning for warning in params.warnings)
 
     def test_zhipu_tier_not_supported(self) -> None:
@@ -569,10 +615,22 @@ class TestResolveImageParams:
         assert params.width is None
         assert any("2K" in warning for warning in params.warnings)
 
-    def test_zhipu_quality_not_supported(self) -> None:
+    def test_zhipu_glm_quality_hd_only(self) -> None:
         params = resolve_image_params("ZhipuAI", "glm-image", quality="high")
+        assert params.quality == "high"
+        assert params.warnings == ()
+
+    def test_zhipu_glm_never_receives_standard(self) -> None:
+        params = resolve_image_params("ZhipuAI", "glm-image", quality="medium")
         assert params.quality is None
         assert any("quality" in warning.lower() for warning in params.warnings)
+
+    def test_zhipu_cogview_quality_levels(self) -> None:
+        medium = resolve_image_params("ZhipuAI", "cogview-4-250304", quality="medium")
+        high = resolve_image_params("ZhipuAI", "cogview-4-250304", quality="high")
+        assert medium.quality == "medium"
+        assert high.quality == "high"
+        assert medium.warnings == () and high.warnings == ()
 
     def test_minimax_defaults(self) -> None:
         params = resolve_image_params("Minimax", "image-01")
@@ -591,12 +649,57 @@ class TestResolveImageParams:
         assert params.aspect != "5:4"
         assert any("closest" in warning for warning in params.warnings)
 
-    def test_minimax_resolution_and_quality_ignored(self) -> None:
+    def test_minimax_explicit_size_resolved(self) -> None:
+        params = resolve_image_params("Minimax", "image-01", resolution="1024x768")
+        assert (params.width, params.height) == (1024, 768)
+        assert params.warnings == ()
+
+    def test_minimax_explicit_size_wins_over_aspect(self) -> None:
+        params = resolve_image_params("Minimax", "image-01", resolution="1024x768", aspect="21:9")
+        assert (params.width, params.height) == (1024, 768)
+        assert any("ignored" in warning for warning in params.warnings)
+
+    def test_minimax_explicit_size_rounded_to_multiple_of_8(self) -> None:
+        params = resolve_image_params("Minimax", "image-01", resolution="1002x1002")
+        assert params.width is not None and params.height is not None
+        assert params.width % 8 == 0
+        assert params.height % 8 == 0
+        assert any("rounded" in warning for warning in params.warnings)
+
+    def test_minimax_explicit_size_sides_bounded(self) -> None:
+        params = resolve_image_params("Minimax", "image-01", resolution="4096x4096")
+        assert params.width is not None and params.height is not None
+        assert params.width <= 2048 and params.height <= 2048
+        assert any("fitted" in warning for warning in params.warnings)
+
+    def test_minimax_tier_and_quality_ignored(self) -> None:
         params = resolve_image_params("Minimax", "image-01", quality="high", resolution="2K")
         assert params.quality is None
         assert params.tier is None
         assert params.aspect == "16:9"
         assert len(params.warnings) == 2
+
+    def test_minimax_h3_registry_entry(self) -> None:
+        capability = get_capability("Minimax", "MiniMax-H3-Image")
+        assert capability is not None
+        assert capability.family == "minimax-h3-image"
+        assert capability.min_pixels == 655_360
+        assert capability.max_pixels == 20_000_000
+        assert capability.resolution_tiers == ("1K", "2K", "4K")
+        assert capability.aspect_range == (1 / 3, 3.0)
+
+    def test_minimax_h3_highspeed_matches_same_family(self) -> None:
+        capability = get_capability("Minimax", "MiniMax-H3-Image-Highspeed")
+        assert capability is not None
+        assert capability.family == "minimax-h3-image"
+
+    def test_minimax_h3_tier_respects_area_window(self) -> None:
+        params = resolve_image_params("Minimax", "MiniMax-H3-Image", resolution="4K", aspect="16:9")
+        assert params.width is not None and params.height is not None
+        assert 655_360 <= params.width * params.height <= 20_000_000
+
+    def test_minimax_h3_registry_does_not_shadow_video_model(self) -> None:
+        assert get_capability("Minimax", "MiniMax-H3") is None
 
     def test_alibaba_tier_with_portrait_aspect_scaled_to_max_side(self) -> None:
         params = resolve_image_params("Alibaba", "qwen-image-plus", resolution="2K", aspect="9:16")

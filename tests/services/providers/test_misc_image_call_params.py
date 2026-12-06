@@ -262,12 +262,14 @@ def _zhipu_data(request: AsyncMock) -> dict[str, Any]:
 
 @pytest.mark.asyncio
 async def test_zhipu_none_params_use_registry_default(zhipu_request: AsyncMock) -> None:
-    """Without per-call params the historical hardcoded size is sent."""
+    """Without per-call params the documented default size and quality are sent."""
     provider = ZhipuAI(token=TEST_TOKEN)
 
     await provider.get_images(prompt="a cat", model="glm-image", image_params=None)
 
-    assert _zhipu_data(zhipu_request)["size"] == "1728x960"
+    data = _zhipu_data(zhipu_request)
+    assert data["size"] == "1280x1280"
+    assert data["quality"] == "hd"
 
 
 @pytest.mark.asyncio
@@ -278,7 +280,9 @@ async def test_zhipu_explicit_size_sent(zhipu_request: AsyncMock) -> None:
 
     await provider.get_images(prompt="a cat", model="glm-image", image_params=params)
 
-    assert _zhipu_data(zhipu_request)["size"] == "1024x1024"
+    data = _zhipu_data(zhipu_request)
+    assert data["size"] == "1024x1024"
+    assert data["quality"] == "hd"
 
 
 @pytest.mark.asyncio
@@ -292,32 +296,34 @@ async def test_zhipu_explicit_size_fitted_into_window(zhipu_request: AsyncMock, 
     size = _zhipu_data(zhipu_request)["size"]
     width, height = (int(side) for side in size.split("x"))
     assert width <= 2048 and height <= 2048
-    assert width % 16 == 0 and height % 16 == 0
-    assert width * height <= 2_097_152
+    assert width % 32 == 0 and height % 32 == 0
+    assert width * height <= 4_194_304
     assert "fitted" in _warnings_text(log_records)
 
 
 @pytest.mark.asyncio
 async def test_zhipu_tier_ignored_with_warning(zhipu_request: AsyncMock, log_records: list[Any]) -> None:
-    """Resolution tiers are not verified for GLM-Image: they are dropped conservatively."""
+    """Resolution tiers are not supported by the Zhipu image API: they are dropped."""
     provider = ZhipuAI(token=TEST_TOKEN)
     params = ImageGenParams(resolution="2K")
 
     await provider.get_images(prompt="a cat", model="glm-image", image_params=params)
 
-    assert _zhipu_data(zhipu_request)["size"] == "1728x960"
+    assert _zhipu_data(zhipu_request)["size"] == "1280x1280"
     assert "2K" in _warnings_text(log_records)
 
 
 @pytest.mark.asyncio
 async def test_zhipu_unknown_model_falls_back(zhipu_request: AsyncMock, log_records: list[Any]) -> None:
-    """An unregistered model keeps the default size and logs the unknown-model warning."""
+    """An unregistered model keeps the default size, sends no quality and logs the warning."""
     provider = ZhipuAI(token=TEST_TOKEN)
     params = ImageGenParams(resolution="1024x1024")
 
     await provider.get_images(prompt="a cat", model="zhipu-mystery-model", image_params=params)
 
-    assert _zhipu_data(zhipu_request)["size"] == "1728x960"
+    data = _zhipu_data(zhipu_request)
+    assert data["size"] == "1024x1024"
+    assert "quality" not in data
     assert "Unknown provider/model" in _warnings_text(log_records)
 
 
@@ -330,7 +336,14 @@ async def test_zhipu_unknown_model_falls_back(zhipu_request: AsyncMock, log_reco
 def minimax_request() -> Iterator[AsyncMock]:
     """Patch the shared RestApiFriendlyProvider HTTP entry point for Minimax."""
     provider_patch = patch.object(Minimax, "_request", new_callable=AsyncMock)
-    with provider_patch as request:
+    with (
+        provider_patch as request,
+        patch(
+            "chibi.services.providers.minimax.download_media",
+            new_callable=AsyncMock,
+            return_value=b"image-bytes",
+        ),
+    ):
         request.return_value = _make_rest_response({"data": {"image_urls": ["https://example.com/mm.png"]}})
         yield request
 
@@ -374,14 +387,41 @@ async def test_minimax_unsupported_aspect_closest(minimax_request: AsyncMock, lo
 
 
 @pytest.mark.asyncio
-async def test_minimax_quality_and_resolution_ignored(minimax_request: AsyncMock, log_records: list[Any]) -> None:
-    """Quality and resolution are not verified for image-01: dropped with warnings."""
+async def test_minimax_explicit_size_sent_without_aspect(minimax_request: AsyncMock, log_records: list[Any]) -> None:
+    """An explicit WxH is sent as width/height and aspect_ratio is omitted."""
+    provider = Minimax(token=TEST_TOKEN)
+    params = ImageGenParams(resolution="1024x768", aspect="21:9")
+
+    await provider.get_images(prompt="a cat", model="image-01", image_params=params)
+
+    data = _minimax_data(minimax_request)
+    assert data["width"] == 1024
+    assert data["height"] == 768
+    assert "aspect_ratio" not in data
+    assert "ignored" in _warnings_text(log_records)
+
+
+@pytest.mark.asyncio
+async def test_minimax_default_model_fallback(minimax_request: AsyncMock) -> None:
+    """A None model falls back to the provider default instead of serializing null."""
+    provider = Minimax(token=TEST_TOKEN)
+
+    await provider.get_images(prompt="a cat", model=None)
+
+    assert _minimax_data(minimax_request)["model"] == "image-01"
+
+
+@pytest.mark.asyncio
+async def test_minimax_quality_and_resolution_tier_ignored(minimax_request: AsyncMock, log_records: list[Any]) -> None:
+    """Quality and resolution tiers are not supported by image-01: dropped with warnings."""
     provider = Minimax(token=TEST_TOKEN)
     params = ImageGenParams(quality="high", resolution="2K")
 
     await provider.get_images(prompt="a cat", model="image-01", image_params=params)
 
-    assert _minimax_data(minimax_request)["aspect_ratio"] == gpt_settings.image_aspect_ratio
+    data = _minimax_data(minimax_request)
+    assert data["aspect_ratio"] == gpt_settings.image_aspect_ratio
+    assert "width" not in data and "height" not in data
     assert len(log_records) == 2
 
 
