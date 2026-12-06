@@ -13,7 +13,11 @@ from chibi.interfaces.interface import UserInterface
 from chibi.schemas.app import ModelChangeSchema
 from chibi.services.providers.tools.exceptions import ToolException
 from chibi.services.providers.tools.tool import ChibiTool, RegisteredChibiTools
-from chibi.services.providers.tools.utils import AdditionalOptions
+from chibi.services.providers.tools.utils import (
+    AdditionalOptions,
+    delivers_to_user,
+    store_media,
+)
 from chibi.services.user import (
     generate_video,
     get_models_available,
@@ -246,7 +250,7 @@ class GenerateVideoTool(ChibiTool):
         video_model: str | None = None,
         duration: int | None = None,
         **kwargs: Unpack[AdditionalOptions],
-    ) -> dict[str, str]:
+    ) -> dict[str, Any]:
         """Generate a video from the prompt and deliver it to the user's chat.
 
         Args:
@@ -257,7 +261,10 @@ class GenerateVideoTool(ChibiTool):
             kwargs: Automatically injected call options (interface, user_id).
 
         Returns:
-            Mapping describing the successful delivery.
+            Mapping describing the successful delivery: a ``detail``
+            confirmation after a direct delivery to the user, or the saved
+            file entry with ``delivered: false`` when the caller cannot
+            reach the user (subagent context).
 
         Raises:
             ToolException: If the user has reached the monthly video generation limit.
@@ -270,11 +277,33 @@ class GenerateVideoTool(ChibiTool):
                 "Please check the available models and try again next month."
             )
 
-        await cls.generate_and_send_video(
-            provider=provider,
-            model=video_model,
-            prompt=prompt,
-            duration=duration,
+        if delivers_to_user(interface):
+            await cls.generate_and_send_video(
+                provider=provider,
+                model=video_model,
+                prompt=prompt,
+                duration=duration,
+                interface=interface,
+            )
+            return {"detail": "Video was successfully generated and sent to user."}
+
+        result = await generate_video(
             interface=interface,
+            prompt=prompt,
+            model=video_model,
+            provider_name=provider,
+            duration=duration,
         )
-        return {"detail": "Video was successfully generated and sent to user."}
+        safe_name = re.sub(r"[^\w-]+", "_", prompt[:40]).strip("_") or "video"
+        stored = await store_media(
+            interface=interface,
+            data=result.video,
+            filename=f"{safe_name}.mp4",
+            mime_type="video/mp4",
+            kind="video",
+        )
+        return {
+            "detail": "Video was generated and saved for the parent model to deliver.",
+            "video": stored,
+            "delivered": False,
+        }

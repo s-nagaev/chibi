@@ -262,7 +262,7 @@ class ChibiBot:
             return None
 
         interface = TelegramInterface(update=update, context=context)
-        storage = TelegramFileStorage(interface=interface)
+        storage = TelegramFileStorage(user_id=interface.user_id, bot=interface.context.bot)
 
         if document_meta := message.document:
             file_id = await storage.save(file_metadata=document_meta.to_dict())

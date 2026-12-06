@@ -161,13 +161,15 @@ class ChibiTool:
         must be bound (the client declared the ``tool_events`` capability at
         handshake) and the call must resolve to a session thread. Top-level
         calls carry an interface and use its ``thread_id``. Sub-agent-internal
-        calls have no interface by design (the parent's interface object is
-        never propagated), so they fall back to the ``caller_thread_id`` the
-        provider layer injects into every tool payload; the IDE sink then
+        calls carry the detached ``SubagentInterface`` (tool-layer-only
+        injection; the parent's live interface is never propagated), whose
+        ``thread_id`` is the parent session thread, so the IDE sink
         correlates the frame to the parent request still active on that
-        thread. Calls with neither an interface nor a ``caller_thread_id``
-        emit nothing. Background runs emit through the same tracker while
-        they execute (see :meth:`tool`). Emission is best effort: the
+        thread; interface-less calls fall back to the ``caller_thread_id``
+        the provider layer injects into every tool payload. Calls with
+        neither an interface nor a ``caller_thread_id`` emit nothing.
+        Background runs emit through the same tracker while they execute
+        (see :meth:`tool`). Emission is best effort: the
         tracker swallows transport failures, so a broken stdout never affects
         the tool result.
 
@@ -254,7 +256,11 @@ class ChibiTool:
         interface = kwargs.get("interface")
         if run_in_background is None:
             run_in_background = cls.run_in_background_by_default
-        background_run_ready = run_in_background and interface
+        # Background runs deliver through the interface channel
+        # (handle_tool_response -> send_tool_answer), so a detached
+        # sub-agent interface (delivers_to_user == False) must stay
+        # foreground: its calls resolve inside the delegation instead.
+        background_run_ready = run_in_background and interface and getattr(interface, "delivers_to_user", True)
 
         printable_kwargs = {
             k: v for k, v in kwargs.items() if k not in ("telegram_context", "telegram_update", "interface")

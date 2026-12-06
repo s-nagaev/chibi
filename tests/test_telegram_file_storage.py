@@ -5,7 +5,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from chibi.exceptions import StorageError
-from chibi.interfaces.telegram_interface import TelegramInterface
 from chibi.models import TelegramFileMeta
 from chibi.storage.files.telegram_storage import TelegramFileStorage
 from chibi.utils.text_files import is_text_file
@@ -36,15 +35,12 @@ def make_file_meta(
 
 
 def make_storage() -> TelegramFileStorage:
-    """Build a TelegramFileStorage backed by mocked Telegram update and context.
+    """Build a TelegramFileStorage bound to a mocked Telegram bot.
 
     Returns:
         The storage instance with mocked external dependencies.
     """
-    update = MagicMock()
-    update.effective_user.id = 42
-    context = MagicMock()
-    return TelegramFileStorage(interface=TelegramInterface(update=update, context=context))
+    return TelegramFileStorage(user_id=42, bot=MagicMock())
 
 
 class TestGetText:

@@ -8,6 +8,8 @@ from openai.types.chat import ChatCompletionToolParam
 from openai.types.shared_params import FunctionDefinition
 
 from chibi.config import gpt_settings
+from chibi.interfaces.attachment_delivery import attachment_frame_payload
+from chibi.interfaces.subagent_interface import SubagentInterface
 from chibi.schemas.app import ChatResponseSchema, ModelChangeSchema
 from chibi.services.events.subagent_events import subagent_tracker
 from chibi.services.providers.tools.exceptions import ToolException
@@ -108,7 +110,7 @@ class DelegateTool(ChibiTool):
         subagent_name: str | None = None,
         timeout: float | None = gpt_settings.delegate_task_timeout,
         **kwargs: Unpack[AdditionalOptions],
-    ) -> dict[str, str]:
+    ) -> dict[str, Any]:
         """Delegate one task to a sub-agent running a chosen provider/model.
 
         The model target is selected exclusively through ``provider_and_model``
@@ -177,6 +179,9 @@ class DelegateTool(ChibiTool):
 
         caller_storage_id, caller_thread_id = resolve_session_context(**kwargs)
 
+        subagent_interface = SubagentInterface(
+            user_id=user_id, storage_id=caller_storage_id, thread_id=caller_thread_id
+        )
         coro = get_sub_agent_response(
             user_id=user_id,
             prompt=prompt,
@@ -184,6 +189,7 @@ class DelegateTool(ChibiTool):
             model_name=model_name,
             caller_storage_id=caller_storage_id,
             caller_thread_id=caller_thread_id,
+            tool_interface=subagent_interface,
         )
         # A fresh identifier per subagent instance: the IDE client keys its
         # subagent rows by it, so two concurrent subagents sharing the same
@@ -223,7 +229,17 @@ class DelegateTool(ChibiTool):
                 "delegation: re-run it with a refined instruction or handle the task yourself."
             )
 
-        return {"response": response.answer}
+        # Media the sub-agent produced is reported back explicitly: the
+        # detached interface persists it under the parent's own media
+        # directory and records the metadata here, so the parent sees the
+        # files even when the sub-agent's text report omits their paths. The
+        # parent already owns send_image/send_audio/send_video and can
+        # deliver them to the user itself.
+        result: dict[str, Any] = {"response": response.answer}
+        attachments = [attachment_frame_payload(meta) for meta in subagent_interface.media_attachments]
+        if attachments:
+            result["attachments"] = attachments
+        return result
 
 
 class GetCurrentDatetimeTool(ChibiTool):

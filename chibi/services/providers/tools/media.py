@@ -1,7 +1,8 @@
 import mimetypes
 from asyncio import sleep, to_thread
+from io import BytesIO
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional, Unpack
+from typing import TYPE_CHECKING, Any, Optional, Unpack, cast
 
 from loguru import logger
 from openai.types.chat import ChatCompletionToolParam
@@ -18,7 +19,15 @@ from chibi.services.image_capabilities import (
 from chibi.services.providers.constants.suno import POLLING_ATTEMPTS_WAIT_BETWEEN
 from chibi.services.providers.tools.exceptions import ToolException
 from chibi.services.providers.tools.tool import ChibiTool
-from chibi.services.providers.tools.utils import AdditionalOptions, download
+from chibi.services.providers.tools.utils import (
+    AdditionalOptions,
+    deliver_or_store_media,
+    delivers_to_user,
+    download,
+    require_delivering_interface,
+    resolve_media_bytes,
+    store_media,
+)
 from chibi.services.user import generate_image, get_chibi_user, user_has_reached_images_generation_limit
 from chibi.storage.files import get_file_storage
 
@@ -57,6 +66,7 @@ class TextToSpeechTool(ChibiTool):
     @classmethod
     async def function(cls, text: str, **kwargs: Unpack[AdditionalOptions]) -> dict[str, str]:
         interface = cls.get_interface(kwargs=kwargs)
+        require_delivering_interface(interface, tool_name=cls.name)
         logger.log("TOOL", "Sending voice message to user...")
 
         user = await get_chibi_user(user_id=interface.user_id)
@@ -411,7 +421,7 @@ class GenerateImageTool(ChibiTool):
         resolution: str | None = None,
         aspect_ratio: str | None = None,
         **kwargs: Unpack[AdditionalOptions],
-    ) -> dict[str, str]:
+    ) -> dict[str, Any]:
         """Generate an image, optionally based on reference images, and send it to the user.
 
         Args:
@@ -434,7 +444,10 @@ class GenerateImageTool(ChibiTool):
             **kwargs: Additional options injected by the tool runner.
 
         Returns:
-            Dict describing the operation outcome.
+            Dict describing the operation outcome: a ``detail`` confirmation
+            after a direct delivery to the user, or the saved-file entries
+            with ``delivered: false`` when the caller cannot reach the user
+            (subagent context; the parent model delivers them itself).
 
         Raises:
             ToolException: If the monthly limit is reached, the selected provider or model
@@ -457,17 +470,39 @@ class GenerateImageTool(ChibiTool):
             reference_paths=reference_paths,
         )
 
-        await cls.generate_and_send_image(
-            provider=provider,
+        generated_images = await generate_image(
+            interface=interface,
+            provider_name=provider,
             model=image_model,
             prompt=prompt,
-            interface=interface,
             images=images,
             quality=quality,
             resolution=resolution,
             aspect_ratio=aspect_ratio,
         )
-        return {"detail": "Image was successfully generated and sent to user."}
+
+        if delivers_to_user(interface):
+            await interface.send_images(images=generated_images)
+            return {"detail": "Image was successfully generated and sent to user."}
+
+        stored_images = []
+        media_sources = cast(list[bytes | BytesIO | str], list(generated_images))
+        for index, image in enumerate(media_sources, start=1):
+            data = await resolve_media_bytes(image)
+            stored_images.append(
+                await store_media(
+                    interface=interface,
+                    data=data,
+                    filename=f"generated_image_{index}.png",
+                    mime_type="image/png",
+                    kind="image",
+                )
+            )
+        return {
+            "detail": "Image was generated and saved for the parent model to deliver.",
+            "images": stored_images,
+            "delivered": False,
+        }
 
 
 class GenerateMusicViaSunoTool(ChibiTool):
@@ -576,25 +611,54 @@ class GenerateMusicViaSunoTool(ChibiTool):
             image_url = suno_data.source_image_url or suno_data.image_url
             title = f"{suno_data.title} v{version}"
 
-            logger.log("TOOL", f"[Suno] Audio and thumbnail downloaded. Sending it to the chat #{interface.chat_id}...")
-            await interface.send_audio(
-                audio=await download(str(music_url)) or str(music_url),
-                title=title,
-                performer=f"{telegram_settings.bot_name} AI via Suno AI",
-                duration=int(suno_data.duration) if suno_data.duration else None,
-                thumbnail=await download(str(image_url)) if image_url else None,
-                filename=f"{title.replace(' ', '_')}.mp3",
-            )
-            generated_version_data = {
-                "id": suno_data.id,
-                "title": title,
-                "music_url": str(music_url),
-                "image_url": str(image_url),
-            }
+            audio_bytes = await download(str(music_url))
+            generated_version_data: dict[str, Any]
+            if delivers_to_user(interface):
+                logger.log(
+                    "TOOL", f"[Suno] Audio and thumbnail downloaded. Sending it to the chat #{interface.chat_id}..."
+                )
+                await interface.send_audio(
+                    audio=audio_bytes or str(music_url),
+                    title=title,
+                    performer=f"{telegram_settings.bot_name} AI via Suno AI",
+                    duration=int(suno_data.duration) if suno_data.duration else None,
+                    thumbnail=await download(str(image_url)) if image_url else None,
+                    filename=f"{title.replace(' ', '_')}.mp3",
+                )
+                generated_version_data = {
+                    "id": suno_data.id,
+                    "title": title,
+                    "music_url": str(music_url),
+                    "image_url": str(image_url),
+                }
+            else:
+                if audio_bytes is None:
+                    logger.warning(f"Suno task #{task_id}: audio download failed, skipping version {version}.")
+                    continue
+                stored = await store_media(
+                    interface=interface,
+                    data=audio_bytes,
+                    filename=f"{title.replace(' ', '_')}.mp3",
+                    mime_type="audio/mpeg",
+                    kind="audio",
+                )
+                generated_version_data = {
+                    "id": suno_data.id,
+                    "title": title,
+                    "music_url": str(music_url),
+                    "image_url": str(image_url),
+                    "saved": stored,
+                }
             generated_data[version] = generated_version_data
+        if delivers_to_user(interface):
+            return {
+                "detail": "Music was successfully generated and sent to user",
+                "suno_task_data": generated_data,
+            }
         return {
-            "detail": "Music was successfully generated and sent to user",
+            "detail": "Music was generated and saved for the parent model to deliver.",
             "suno_task_data": generated_data,
+            "delivered": False,
         }
 
 
@@ -769,15 +833,21 @@ class GenerateMusicViaElevenLabsTool(ChibiTool):
         audio = await cls._get_provider().generate_music(prompt=prompt, music_length_ms=music_length_ms)
 
         name = title or f"{prompt[:18]}..."
-        logger.log("TOOL", f"[ElevenLabs] Music generated. Sending it to the chat #{interface.chat_id}...")
-        await interface.send_audio(
-            audio=audio,
-            title=name,
-            performer=f"{telegram_settings.bot_name} AI via ElevenLabs",
-            duration=music_length_ms // 1000,
+        return await deliver_or_store_media(
+            interface,
+            deliver=lambda: interface.send_audio(
+                audio=audio,
+                title=name,
+                performer=f"{telegram_settings.bot_name} AI via ElevenLabs",
+                duration=music_length_ms // 1000,
+                filename=f"{name.replace(' ', '_')}.mp3",
+            ),
+            data=audio,
             filename=f"{name.replace(' ', '_')}.mp3",
+            mime_type="audio/mpeg",
+            kind="audio",
+            detail="Music was successfully generated and sent to user",
         )
-        return {"detail": "Music was successfully generated and sent to user"}
 
     @classmethod
     def _get_provider(cls) -> "ElevenLabs":
@@ -831,14 +901,20 @@ class GenerateMusicViaMinimaxTool(ChibiTool):
         audio = await cls._get_provider().generate_music(prompt=prompt)
 
         title = f"{prompt[:15]}..."
-        logger.log("TOOL", f"[MiniMax] Music generated. Sending it to the chat #{interface.chat_id}...")
-        await interface.send_audio(
-            audio=audio,
-            title=title,
-            performer=f"{telegram_settings.bot_name} AI via MiniMax",
+        return await deliver_or_store_media(
+            interface,
+            deliver=lambda: interface.send_audio(
+                audio=audio,
+                title=title,
+                performer=f"{telegram_settings.bot_name} AI via MiniMax",
+                filename=f"{title.replace(' ', '_')}.mp3",
+            ),
+            data=audio,
             filename=f"{title.replace(' ', '_')}.mp3",
+            mime_type="audio/mpeg",
+            kind="audio",
+            detail="Music was successfully generated and sent to user",
         )
-        return {"detail": "Music was successfully generated and sent to user"}
 
     @classmethod
     def _get_provider(cls) -> "Minimax":

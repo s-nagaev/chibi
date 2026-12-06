@@ -594,6 +594,7 @@ class Gemini(RestApiFriendlyProvider):
         max_tokens: int | None = None,
         repair_used: bool = False,
         system_prompt_folded: bool = False,
+        tool_interface: UserInterface | None = None,
     ) -> tuple[ChatResponseSchema, list[ContentDict]]:
         model_name = model or self.default_model
 
@@ -728,6 +729,7 @@ class Gemini(RestApiFriendlyProvider):
                         caller_thread_id=caller_thread_id,
                         max_tokens=max_tokens,
                         repair_used=retried,
+                        tool_interface=tool_interface,
                     ),
                 )
             if verdict.misuse is not None:
@@ -830,6 +832,7 @@ class Gemini(RestApiFriendlyProvider):
                             caller_thread_id=caller_thread_id,
                             max_tokens=max_tokens,
                             repair_used=retried,
+                            tool_interface=tool_interface,
                         ),
                     )
                 return (
@@ -851,6 +854,7 @@ class Gemini(RestApiFriendlyProvider):
             interface=interface,
             caller_storage_id=caller_storage_id,
             caller_thread_id=caller_thread_id,
+            tool_interface=tool_interface,
         )
 
         thought_signature = self._get_thought_signature(response=response)
@@ -922,6 +926,7 @@ class Gemini(RestApiFriendlyProvider):
             max_tokens=max_tokens,
             repair_used=repair_used,
             system_prompt_folded=system_prompt_folded,
+            tool_interface=tool_interface,
         )
 
     @retry(
@@ -949,6 +954,7 @@ class Gemini(RestApiFriendlyProvider):
         interface: UserInterface | None = None,
         track_prompt_size: bool = False,
         max_tokens: int | None = None,
+        tool_interface: UserInterface | None = None,
     ) -> tuple[ChatResponseSchema, list[Message]]:
         model = model or self.default_model
 
@@ -976,6 +982,7 @@ class Gemini(RestApiFriendlyProvider):
             caller_storage_id=caller_storage_id,
             caller_thread_id=caller_thread_id,
             max_tokens=max_tokens,
+            tool_interface=tool_interface,
         )
 
         # Every loop iteration mirrors the messages it wants persisted into

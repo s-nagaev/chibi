@@ -8,7 +8,7 @@ from chibi.config import application_settings
 from chibi.constants import _RENAME_CLIENTS
 from chibi.services.providers.tools.exceptions import ToolException
 from chibi.services.providers.tools.tool import ChibiTool
-from chibi.services.providers.tools.utils import AdditionalOptions
+from chibi.services.providers.tools.utils import AdditionalOptions, require_delivering_interface
 from chibi.services.user import save_thread_name
 
 # Names of the rename tools. Shared with the terminal runner so it can deregister them at
@@ -63,8 +63,7 @@ class RenameThreadTool(ChibiTool):
             raise ToolException("This function requires user_id to be automatically provided.")
 
         interface = cls.get_interface(kwargs=kwargs)
-        if not interface:
-            raise ToolException("No interface found. This command requires an active conversation thread context.")
+        require_delivering_interface(interface, tool_name=cls.name)
 
         caller_model = kwargs.get("caller_model", "unknown model")
 
