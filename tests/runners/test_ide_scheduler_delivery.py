@@ -205,7 +205,7 @@ class TestSchedulerMessageFrames:
         assert emitter is not None
         instance._session_threads.add(42)
 
-        await emitter(42, "Job answer")
+        await emitter(42, "Job answer", None)
 
         assert {"type": "message", "thread_id": 42, "content": "Job answer"} in output
 
@@ -229,7 +229,7 @@ class TestSchedulerMessageFrames:
         assert emitter is not None
         instance._session_threads.add(42)
 
-        await emitter(42, "Job answer")
+        await emitter(42, "Job answer", None)
 
         assert not any(f.get("type") == "message" for f in output)
 
@@ -241,7 +241,7 @@ class TestSchedulerMessageFrames:
         emitter = get_stdio_delivery_emitter()
         assert emitter is not None
 
-        await emitter(999, "Answer for a thread from a previous session")
+        await emitter(999, "Answer for a thread from a previous session", None)
 
         assert not any(f.get("type") == "message" for f in output)
 
@@ -281,7 +281,7 @@ class TestSchedulerMessageFrames:
         assert emitter is not None
 
         await asyncio.gather(
-            emitter(42, "Scheduler answer"),
+            emitter(42, "Scheduler answer", None),
             instance._write({"type": "result", "request_id": "r1", "content": "Request answer"}),
         )
 
