@@ -498,7 +498,7 @@ class StdioRunner:
         except Exception:
             logger.exception("Failed to deliver a background message for thread {}", thread_id)
 
-    async def _emit_scheduler_message(self, thread_id: int, content: str) -> None:
+    async def _emit_scheduler_message(self, thread_id: int, content: str, thoughts: str | None = None) -> None:
         """Deliver one scheduled-job message as an unsolicited message frame.
 
         Session-level delivery sink registered at handshake for
@@ -507,16 +507,20 @@ class StdioRunner:
         session-level rather than request-scoped. The frame reuses the regular
         background-message machinery (same frame shape, same stdout write
         lock), so scheduler emissions serialize with request frames on the
-        wire. Delivery is dropped when the client did not declare the
-        ``background_messages`` capability, and per the stale-thread policy it
-        is skipped when the payload thread has not been seen in this session
-        (threads are client-minted per session, so a thread id surviving from
-        a previous session's persisted job store is stale). The job itself
-        still ran — only the answer delivery is skipped.
+        wire. Reasoning buffered by the interface during the job rides the
+        frame as the ``thoughts`` key, capped like result-frame reasoning and
+        gated on the client's thoughts capability. Delivery is dropped when
+        the client did not declare the ``background_messages`` capability, and
+        per the stale-thread policy it is skipped when the payload thread has
+        not been seen in this session (threads are client-minted per session,
+        so a thread id surviving from a previous session's persisted job store
+        is stale). The job itself still ran: only the answer delivery is
+        skipped.
 
         Args:
             thread_id: Payload thread the job is bound to.
             content: Text to deliver (agent answer, notify text, or failure note).
+            thoughts: Reasoning buffered during the job, if any.
         """
         if not self._background_messages_enabled:
             logger.debug(
@@ -530,7 +534,7 @@ class StdioRunner:
                 thread_id,
             )
             return
-        await self._emit_background_message(thread_id, content)
+        await self._emit_background_message(thread_id, content, thoughts=thoughts)
 
     def _spawn_agent_event(
         self,
