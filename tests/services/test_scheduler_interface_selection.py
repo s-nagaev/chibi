@@ -107,11 +107,11 @@ class TestStdioSchedulerInterface:
     """Delivery behavior of the stdio scheduler interface."""
 
     async def test_send_message_uses_registered_emitter(self) -> None:
-        """send_message hands (thread_id, content) to the session emitter."""
-        delivered: list[tuple[int, str]] = []
+        """send_message hands (thread_id, content, thoughts) to the session emitter."""
+        delivered: list[tuple[int, str, str | None]] = []
 
-        async def emitter(thread_id: int, content: str) -> None:
-            delivered.append((thread_id, content))
+        async def emitter(thread_id: int, content: str, thoughts: str | None) -> None:
+            delivered.append((thread_id, content, thoughts))
 
         set_stdio_delivery_emitter(emitter)
         interface = StdioSchedulerInterface(
@@ -120,7 +120,7 @@ class TestStdioSchedulerInterface:
 
         await interface.send_message(message="Job answer")
 
-        assert delivered == [(42, "Job answer")]
+        assert delivered == [(42, "Job answer", None)]
 
     async def test_send_message_without_session_drops_quietly(self) -> None:
         """With no stdio session connected the message is dropped, not raised."""
@@ -161,10 +161,10 @@ class TestStdioNotifyFailure:
 
     async def test_failure_notification_reaches_session_emitter(self) -> None:
         """The failure note is delivered as a message frame, no ConfigurationError."""
-        delivered: list[tuple[int, str]] = []
+        delivered: list[tuple[int, str, str | None]] = []
 
-        async def emitter(thread_id: int, content: str) -> None:
-            delivered.append((thread_id, content))
+        async def emitter(thread_id: int, content: str, thoughts: str | None) -> None:
+            delivered.append((thread_id, content, thoughts))
 
         set_stdio_delivery_emitter(emitter)
         with (
@@ -183,7 +183,7 @@ class TestStdioNotifyFailure:
             await _notify_failure(payload, reason="RuntimeError: boom")
 
         assert len(delivered) == 1
-        thread_id, message = delivered[0]
+        thread_id, message, _thoughts = delivered[0]
         assert thread_id == 42
         assert "agent:-10000000000000000:broken" in message
         assert "RuntimeError: boom" in message

@@ -1,6 +1,12 @@
-"""LLM thoughts parity in the Telegram SchedulerInterface (tg-thinking drafts)."""
+"""LLM thoughts parity in the scheduler interfaces.
 
-from unittest.mock import AsyncMock
+Covers the Telegram SchedulerInterface (tg-thinking drafts) and the
+StdioSchedulerInterface (reasoning buffered for the answer frame, never
+sent as plain text).
+"""
+
+from typing import Any
+from unittest.mock import AsyncMock, call
 
 import pytest
 
@@ -140,12 +146,94 @@ class TestClearThinkingDraft:
         scheduler_bot.send_message.assert_awaited_once()
 
 
-class TestStdioSchedulerInterfaceUnaffected:
-    """The stdio scheduler interface gains no thinking-draft machinery."""
+class TestStdioSchedulerInterfaceThoughts:
+    """StdioSchedulerInterface buffers thoughts and attaches them to the answer frame."""
 
-    def test_no_new_methods(self) -> None:
-        """StdioSchedulerInterface inherits the base send_llm_thoughts unchanged."""
+    @pytest.fixture(autouse=True)
+    def _clean_emitter_registry(self) -> Any:
+        """Reset the module-level stdio delivery emitter around every test."""
+        scheduler_interface_module._stdio_delivery_emitter = None
+        yield
+        scheduler_interface_module._stdio_delivery_emitter = None
+
+    @pytest.fixture
+    def emitter(self) -> AsyncMock:
+        """Install an AsyncMock as the session delivery emitter."""
+        emitter = AsyncMock()
+        scheduler_interface_module.set_stdio_delivery_emitter(emitter)
+        return emitter
+
+    @pytest.fixture
+    def stdio_interface(self) -> StdioSchedulerInterface:
+        """A stdio scheduler interface bound to session thread 7."""
+        return StdioSchedulerInterface(user_id=-999, storage_id=-999, chat_id=0, thread_id=7)
+
+    def test_no_thinking_draft_machinery(self) -> None:
+        """The interface gains no Telegram thinking-draft machinery."""
         assert not hasattr(StdioSchedulerInterface, "_thinking_draft_id")
         assert not hasattr(StdioSchedulerInterface, "_clear_thinking_draft")
-        # send_llm_thoughts exists on the ABC base — it must not be overridden.
-        assert StdioSchedulerInterface.send_llm_thoughts is UserInterface.send_llm_thoughts
+
+    def test_captures_llm_thoughts_flag(self, stdio_interface) -> None:
+        """Thoughts reach the interface even when SHOW_LLM_THOUGHTS is off."""
+        assert StdioSchedulerInterface.captures_llm_thoughts is True
+        assert stdio_interface.captures_llm_thoughts is True
+
+    def test_send_llm_thoughts_is_overridden(self) -> None:
+        """The base plain-text fallback must never be inherited."""
+        assert StdioSchedulerInterface.send_llm_thoughts is not UserInterface.send_llm_thoughts
+
+    async def test_thoughts_are_buffered_and_attached(self, stdio_interface, emitter) -> None:
+        """Thoughts are buffered (never sent plain) and ride the next message frame."""
+        await stdio_interface.send_llm_thoughts("reasoning about the task")
+        emitter.assert_not_awaited()
+
+        await stdio_interface.send_message("final answer")
+
+        emitter.assert_awaited_once_with(7, "final answer", "reasoning about the task")
+
+    async def test_multiple_chunks_are_joined(self, stdio_interface, emitter) -> None:
+        """Consecutive thought chunks accumulate in arrival order."""
+        await stdio_interface.send_llm_thoughts("first chunk")
+        await stdio_interface.send_llm_thoughts("second chunk")
+
+        await stdio_interface.send_message("answer")
+
+        emitter.assert_awaited_once_with(7, "answer", "first chunk\nsecond chunk")
+
+    async def test_buffer_is_reset_after_send(self, stdio_interface, emitter) -> None:
+        """Reasoning rides exactly one message frame, not every later one."""
+        await stdio_interface.send_llm_thoughts("reasoning")
+        await stdio_interface.send_message("answer one")
+        await stdio_interface.send_message("answer two")
+
+        assert emitter.await_args_list[-1] == call(7, "answer two", None)
+
+    @pytest.mark.parametrize("thoughts", ["", "No content"])
+    async def test_empty_thoughts_are_ignored(self, stdio_interface, emitter, thoughts) -> None:
+        """Empty thoughts and the 'No content' sentinel are not buffered."""
+        await stdio_interface.send_llm_thoughts(thoughts)
+
+        assert stdio_interface.response_thoughts is None
+
+        await stdio_interface.send_message("answer")
+        emitter.assert_awaited_once_with(7, "answer", None)
+
+    async def test_no_plain_thoughts_message_frame(self, stdio_interface, emitter) -> None:
+        """Regression: a scheduled turn with SHOW_LLM_THOUGHTS=true never emits a plain '💡💭' message."""
+        await stdio_interface.send_llm_thoughts("private reasoning")
+        await stdio_interface.send_message("final answer")
+
+        assert emitter.await_count == 1
+        args = emitter.await_args.args
+        content = args[1]
+        assert "💡💭" not in content
+        assert "private reasoning" not in content
+        assert args[2] == "private reasoning"
+
+    async def test_message_without_emitter_is_dropped_with_thoughts(self, stdio_interface) -> None:
+        """No stdio session: the message and the buffered reasoning are both dropped."""
+        await stdio_interface.send_llm_thoughts("reasoning")
+
+        await stdio_interface.send_message("answer")  # must not raise
+
+        assert stdio_interface.response_thoughts is None

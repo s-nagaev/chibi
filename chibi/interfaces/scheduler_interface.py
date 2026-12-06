@@ -27,7 +27,7 @@ from chibi.utils.telegram import download_image, split_markdown_v2
 _scheduler_bot: Bot | None = None
 _scheduler_bot_lock = asyncio.Lock()
 
-StdioDeliveryEmitter = Callable[[int, str], Awaitable[None]]
+StdioDeliveryEmitter = Callable[[int, str, str | None], Awaitable[None]]
 
 _stdio_delivery_emitter: StdioDeliveryEmitter | None = None
 
@@ -41,9 +41,12 @@ def set_stdio_delivery_emitter(emitter: StdioDeliveryEmitter) -> None:
     a fresh handshake overwrites any previous registration.
 
     Args:
-        emitter: Async callable taking ``(thread_id, content)`` that delivers
-            one ``message`` frame to the connected stdio client (capability
-            check, stale-thread policy and stdout-lock serialization included).
+        emitter: Async callable taking ``(thread_id, content, thoughts)`` that
+            delivers one ``message`` frame to the connected stdio client
+            (capability check, stale-thread policy and stdout-lock
+            serialization included). ``thoughts`` carries the reasoning
+            buffered during the job (or ``None``) and is only put on the
+            wire when the client opted in to thoughts at handshake.
     """
     global _stdio_delivery_emitter
     _stdio_delivery_emitter = emitter
@@ -700,6 +703,7 @@ class StdioSchedulerInterface(AttachmentDeliveryMixin, UserInterface):
     """
 
     uses_uploaded_file_storage = False
+    captures_llm_thoughts: bool = True
 
     def __init__(self, user_id: int, storage_id: int, chat_id: int, thread_id: int = 0) -> None:
         """Initialize the interface from scheduler job context identifiers.
@@ -717,6 +721,7 @@ class StdioSchedulerInterface(AttachmentDeliveryMixin, UserInterface):
         self._storage_id = storage_id
         self._chat_id = chat_id
         self._thread_id = thread_id
+        self.response_thoughts: str | None = None
 
     @property
     def chat_id(self) -> str | int:
@@ -853,14 +858,40 @@ class StdioSchedulerInterface(AttachmentDeliveryMixin, UserInterface):
         """Deletes the last message sent by the user. No-op in scheduler context."""
         return None
 
+    async def send_llm_thoughts(self, thoughts: str) -> None:
+        """Buffer LLM reasoning for the answer frame instead of sending it as text.
+
+        Mirrors ``StdioInterface.send_llm_thoughts``: providers may report
+        reasoning more than once during agentic tool loops, so the pieces
+        are accumulated in arrival order and joined with newlines.
+        Deliberately NO plain-text fallback: LLM thoughts must never become
+        chat content in scheduled turns. The buffer rides the next answer
+        the job delivers (see ``send_message``) as the emitter's optional
+        ``thoughts`` argument; the stdio runner puts it on the wire only
+        when the client opted in to thoughts at handshake.
+
+        Args:
+            thoughts: The LLM reasoning text to buffer.
+        """
+        if not thoughts or thoughts == "No content":
+            return None
+        if self.response_thoughts is None:
+            self.response_thoughts = thoughts
+        else:
+            self.response_thoughts = f"{self.response_thoughts}\n{thoughts}"
+        return None
+
     async def send_message(self, message: str, reply: bool = True, **kwargs: Any) -> None:
         """Deliver a text message to the connected stdio client.
 
         The message goes through the session-level emitter registered by the
         stdio runner at handshake and reaches the client as an unsolicited
         ``message`` frame (capability-gated, stdout-lock serialized, skipped
-        for threads unknown to the current session). When no stdio session is
-        connected, the message is logged and dropped.
+        for threads unknown to the current session). Reasoning buffered by
+        :meth:`send_llm_thoughts` is attached to the frame and the buffer is
+        reset; the emitter decides (via the handshake capability) whether the
+        thoughts reach the client. When no stdio session is connected, the
+        message and the buffered reasoning are logged and dropped.
 
         Args:
             message: The text content to send.
@@ -869,6 +900,8 @@ class StdioSchedulerInterface(AttachmentDeliveryMixin, UserInterface):
                 reply to.
             **kwargs: Additional arguments for the message sending function.
         """
+        thoughts = self.response_thoughts
+        self.response_thoughts = None
         emitter = get_stdio_delivery_emitter()
         if emitter is None:
             logger.bind(user_id=self._user_id).debug(
@@ -876,7 +909,7 @@ class StdioSchedulerInterface(AttachmentDeliveryMixin, UserInterface):
                 f"no stdio session emitter is registered."
             )
             return
-        await emitter(self._thread_id, message)
+        await emitter(self._thread_id, message, thoughts)
 
     def _attachment_delivery_active(self) -> bool:
         """Report whether attachment frames can be delivered in this session.
