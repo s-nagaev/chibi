@@ -300,13 +300,16 @@ class UserInterface(ABC):
     async def send_llm_thoughts(self, thoughts: str) -> None:
         """Send LLM thinking/thoughts to the user.
 
-        Default implementation sends as plain text.
-        Telegram overrides with native <tg-thinking> animation.
+        Default implementation sends as plain text without any emoji
+        markers: a literal prefix would leak the transport plumbing into
+        chat content wherever this fallback survives (terminal).
+        Telegram overrides with native <tg-thinking> animation, the stdio
+        interfaces capture the reasoning and attach it to their frames.
 
         Args:
             thoughts: The LLM reasoning text to display.
         """
-        await self.send_message(f"💡💭 {thoughts}", reply=False)
+        await self.send_message(thoughts, reply=False)
         return None
 
     async def absorb_hidden_turn_reasoning(self) -> None:
