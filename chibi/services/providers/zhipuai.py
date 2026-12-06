@@ -16,6 +16,10 @@ from chibi.services.image_capabilities import (
 )
 from chibi.services.providers.provider import OpenAIFriendlyProvider, RestApiFriendlyProvider, download_media
 
+# Tool-level quality levels to ZhipuAI image API values; MEDIUM never reaches
+# glm-image because its capability family only carries HIGH.
+_ZHIPU_QUALITY_MAP = {"high": "hd", "medium": "standard"}
+
 
 class ZhipuAI(OpenAIFriendlyProvider, RestApiFriendlyProvider):
     api_key = gpt_settings.zhipuai_key
@@ -83,44 +87,53 @@ class ZhipuAI(OpenAIFriendlyProvider, RestApiFriendlyProvider):
         models.extend(additional_models)
         return models
 
-    def _resolve_image_call_size(self, model: str, image_params: ImageGenParams | None) -> str:
-        """Resolve per-call image parameters into a ``size`` string.
+    def _resolve_image_call_size_and_quality(
+        self, model: str, image_params: ImageGenParams | None
+    ) -> tuple[str, str | None]:
+        """Resolve per-call image parameters into a ``size`` string and a quality value.
 
-        The zhipu-image capability family is a conservative mapping of the
-        CogView-4-documented size window (each side 512-2048px, divisible by 16,
-        total pixels <= 2^21): only an explicit WxH per-call resolution is
-        honored, quality and resolution tiers are ignored with registry warnings
-        until the GLM-Image API capabilities are verified. ``None`` per-call
-        params keep the current behavior exactly: the registry default size (the
-        historical hardcoded value). Unknown provider/model pairs fall back to
-        the default size with a warning, never raising.
+        The zhipu-glm-image and zhipu-cogview-image capability families carry the
+        documented size windows of the two model lines (glm-image: sides
+        1024-2048px, divisible by 32, total pixels <= 2^22; CogView: sides
+        512-2048px, divisible by 16, total pixels <= 2^21). Only an explicit WxH
+        per-call resolution is honored; resolution tiers are ignored with registry
+        warnings. Quality maps HIGH to ``hd`` and MEDIUM to ``standard``; the
+        glm-image family only carries HIGH, so it can never receive ``standard``.
+        ``None`` per-call params keep the registry default size and default
+        quality. Unknown provider/model pairs fall back to the default size with a
+        warning and no quality value, never raising.
 
         Args:
             model: The image model the request targets.
             image_params: Raw per-call overrides, or ``None`` for global behavior.
 
         Returns:
-            A ``"WIDTHxHEIGHT"`` size string for the image generation request.
+            A (``WIDTHxHEIGHT`` size string, quality) pair; the quality is
+            ``None`` when the resolved family carries no quality level.
         """
         capability = get_capability(self.name, model)
         default_size = capability.default_size if capability is not None else None
         if default_size is None:
             default_size = ZHIPU_DEFAULT_IMAGE_SIZE
         if image_params is None:
-            return default_size
-        resolved = resolve_image_params(
-            provider=self.name,
-            model=model,
-            quality=image_params.quality,
-            resolution=image_params.resolution,
-            aspect=image_params.aspect,
-            default_size=default_size,
-        )
+            resolved = resolve_image_params(provider=self.name, model=model, default_size=default_size)
+        else:
+            resolved = resolve_image_params(
+                provider=self.name,
+                model=model,
+                quality=image_params.quality,
+                resolution=image_params.resolution,
+                aspect=image_params.aspect,
+                default_size=default_size,
+            )
         for warning in resolved.warnings:
             logger.warning(warning)
         if resolved.width is not None and resolved.height is not None:
-            return f"{resolved.width}x{resolved.height}"
-        return default_size
+            size = f"{resolved.width}x{resolved.height}"
+        else:
+            size = default_size
+        quality = _ZHIPU_QUALITY_MAP.get(resolved.quality) if resolved.quality is not None else None
+        return size, quality
 
     async def get_images(
         self,
@@ -139,7 +152,7 @@ class ZhipuAI(OpenAIFriendlyProvider, RestApiFriendlyProvider):
             image_params: Optional per-call quality/resolution/aspect overrides.
                 None keeps the current global-default behavior; provided values
                 are resolved through the capability registry (see
-                ``_resolve_image_call_size``).
+                ``_resolve_image_call_size_and_quality``).
 
         Returns:
             List of image URLs.
@@ -157,15 +170,11 @@ class ZhipuAI(OpenAIFriendlyProvider, RestApiFriendlyProvider):
                 detail="This provider does not support image input for image generation.",
             )
         url = "https://api.z.ai/api/paas/v4/images/generations"
-        response = await self._request(
-            method="POST",
-            url=url,
-            data={
-                "model": model,
-                "prompt": prompt,
-                "size": self._resolve_image_call_size(model=model, image_params=image_params),
-            },
-        )
+        size, quality = self._resolve_image_call_size_and_quality(model=model, image_params=image_params)
+        payload: dict[str, Any] = {"model": model, "prompt": prompt, "size": size}
+        if quality is not None:
+            payload["quality"] = quality
+        response = await self._request(method="POST", url=url, data=payload)
         response_data = response.json()
         data = response_data.get("data")
         if not data:

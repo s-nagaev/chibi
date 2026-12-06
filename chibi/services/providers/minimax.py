@@ -1,4 +1,5 @@
 from asyncio import sleep
+from io import BytesIO
 from time import monotonic
 from typing import Any
 from urllib.parse import urljoin
@@ -9,7 +10,7 @@ from loguru import logger
 from chibi.config import gpt_settings
 from chibi.exceptions import NoApiKeyProvidedError, NoModelSelectedError, NoResponseError, ServiceResponseError
 from chibi.schemas.app import ModelChangeSchema, VideoResult
-from chibi.services.image_capabilities import ImageGenParams, resolve_image_params
+from chibi.services.image_capabilities import ImageGenParams, ImageParams, resolve_image_params
 from chibi.services.providers.provider import AnthropicFriendlyProvider, download_media
 
 
@@ -139,38 +140,40 @@ class Minimax(AnthropicFriendlyProvider):
         response_data = response.json()["data"]
         return bytes.fromhex(response_data["audio"])
 
-    def _resolve_image_call_aspect(self, model: str, image_params: ImageGenParams | None) -> str:
-        """Resolve per-call image parameters into an ``aspect_ratio`` value.
+    def _resolve_image_call_geometry(self, model: str, image_params: ImageGenParams | None) -> ImageParams:
+        """Resolve per-call image parameters into aspect and explicit size values.
 
-        The minimax-image capability family is a conservative mapping of the
-        image-01 documented aspect enum; aspect_ratio is the only size control
-        sent to the API. ``None`` per-call params keep the current behavior
-        exactly: the global ``image_aspect_ratio``. Known families degrade an
-        unsupported per-call aspect to the closest supported value with a
-        warning; an explicitly requested quality or resolution is ignored with a
-        registry warning until the image-01 capabilities are verified. Unknown
-        provider/model pairs fall back to the global aspect with a warning,
-        never raising.
+        The minimax-image capability family carries the image-01 aspect enum plus
+        the documented explicit width/height window (each side 512-2048px,
+        divisible by 8, effective only together). When an explicit WxH resolution
+        wins, ``aspect_ratio`` must be omitted from the payload because the API
+        gives it priority over ``width``/``height``. ``None`` per-call params keep
+        the current behavior exactly: the global ``image_aspect_ratio``. Known
+        families degrade an unsupported per-call aspect to the closest supported
+        value with a warning; an explicitly requested quality or resolution tier
+        is ignored with a registry warning. Unknown provider/model pairs fall
+        back to the global aspect with a warning, never raising.
 
         Args:
             model: The image model the request targets.
             image_params: Raw per-call overrides, or ``None`` for global behavior.
 
         Returns:
-            An aspect ratio string for the image generation request.
+            The resolved image parameters: ``aspect`` to send as ``aspect_ratio``
+            when no explicit size was resolved, and ``width``/``height`` to send
+            instead of it otherwise.
         """
-        if image_params is None:
-            return gpt_settings.image_aspect_ratio
+        global_aspect = image_params.aspect if image_params is not None and image_params.aspect is not None else None
         resolved = resolve_image_params(
             provider=self.name,
             model=model,
-            quality=image_params.quality,
-            resolution=image_params.resolution,
-            aspect=image_params.aspect if image_params.aspect is not None else gpt_settings.image_aspect_ratio,
+            quality=image_params.quality if image_params is not None else None,
+            resolution=image_params.resolution if image_params is not None else None,
+            aspect=global_aspect if global_aspect is not None else gpt_settings.image_aspect_ratio,
         )
         for warning in resolved.warnings:
             logger.warning(warning)
-        return resolved.aspect if resolved.aspect is not None else gpt_settings.image_aspect_ratio
+        return resolved
 
     async def get_images(
         self,
@@ -178,8 +181,12 @@ class Minimax(AnthropicFriendlyProvider):
         model: str | None = None,
         images: list[tuple[bytes, str]] | None = None,
         image_params: ImageGenParams | None = None,
-    ) -> list[str]:
-        """Generate images from a text prompt.
+    ) -> list[BytesIO]:
+        """Generate images from a text prompt and download the resulting bytes.
+
+        The image-01 API returns URLs that expire after 24 hours, so the image
+        bytes are fetched immediately and returned in memory, mirroring the
+        video download path of this provider.
 
         Args:
             prompt: Text description of the image to generate.
@@ -189,39 +196,51 @@ class Minimax(AnthropicFriendlyProvider):
             image_params: Optional per-call quality/resolution/aspect overrides.
                 None keeps the current global-default behavior; provided values
                 are resolved through the capability registry (see
-                ``_resolve_image_call_aspect``).
+                ``_resolve_image_call_geometry``). An explicit ``WIDTHxHEIGHT``
+                resolution is sent as ``width``/``height`` with ``aspect_ratio``
+                omitted, because the API gives aspect_ratio priority when both
+                are present.
 
         Returns:
-            List of image URLs.
+            List of BytesIO objects with the downloaded image data.
 
         Raises:
             ServiceResponseError: If image input is provided, which this provider
-                does not support.
+                does not support, or if an image URL cannot be downloaded.
         """
+        model = model or self.default_image_model
         if images:
             raise ServiceResponseError(
                 provider=self.name,
-                model=model or self.default_image_model,
+                model=model,
                 detail="This provider does not support image input for image generation.",
             )
         url = "https://api.minimax.io/v1/image_generation"
-        response = await self._request(
-            method="POST",
-            url=url,
-            data={
-                "model": model,
-                "prompt": prompt,
-                "aspect_ratio": self._resolve_image_call_aspect(
-                    model=model or self.default_image_model, image_params=image_params
-                ),
-                "response_format": "url",
-                "n": gpt_settings.image_n_choices,
-                "prompt_optimizer": True,
-            },
-        )
+        geometry = self._resolve_image_call_geometry(model=model, image_params=image_params)
+        data: dict[str, Any] = {
+            "model": model,
+            "prompt": prompt,
+            "response_format": "url",
+            "n": gpt_settings.image_n_choices,
+        }
+        if geometry.width is not None and geometry.height is not None:
+            data["width"] = geometry.width
+            data["height"] = geometry.height
+        else:
+            data["aspect_ratio"] = geometry.aspect if geometry.aspect is not None else gpt_settings.image_aspect_ratio
+        response = await self._request(method="POST", url=url, data=data)
         response_data = response.json()
         images_urls = response_data.get("data", {}).get("image_urls", [])
-        return images_urls
+        downloaded: list[BytesIO] = []
+        for image_url in images_urls:
+            try:
+                image_bytes = await download_media(url=image_url)
+            except Exception as e:
+                raise ServiceResponseError(
+                    provider=self.name, model=model, detail=f"Failed to download the generated image: {e}"
+                ) from e
+            downloaded.append(BytesIO(image_bytes))
+        return downloaded
 
     async def _normalize_video_model(self, model: str) -> str:
         """Resolve a video model shorthand to a declared video model name.

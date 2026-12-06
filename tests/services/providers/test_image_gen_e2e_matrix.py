@@ -112,9 +112,25 @@ def zhipu_request() -> Iterator[AsyncMock]:
 @pytest.fixture()
 def minimax_request() -> Iterator[AsyncMock]:
     """Patch the shared RestApiFriendlyProvider HTTP entry point for Minimax."""
-    with patch.object(Minimax, "_request", new_callable=AsyncMock) as request:
+    with (
+        patch.object(Minimax, "_request", new_callable=AsyncMock) as request,
+        patch(
+            "chibi.services.providers.minimax.download_media",
+            new_callable=AsyncMock,
+            return_value=b"image-bytes",
+        ),
+    ):
         request.return_value = SimpleNamespace(json=lambda: {"data": {"image_urls": ["https://example.com/mm.png"]}})
         yield request
+
+
+@pytest.fixture()
+def minimax_download() -> Iterator[AsyncMock]:
+    """Patch the media downloader used by the Minimax image path."""
+    with patch(
+        "chibi.services.providers.minimax.download_media", new_callable=AsyncMock, return_value=b"image-bytes"
+    ) as download:
+        yield download
 
 
 async def _generate_via_service(
@@ -272,6 +288,34 @@ async def test_zhipu_explicit_size_reaches_payload(zhipu_request: AsyncMock) -> 
 
 
 @pytest.mark.asyncio
+async def test_zhipu_glm_quality_is_always_hd(zhipu_request: AsyncMock) -> None:
+    """glm-image carries only the hd quality level, whatever per-call quality is requested."""
+    provider = ZhipuAI(token=TEST_TOKEN)
+
+    await _generate_via_service(provider, "ZhipuAI", "glm-image", quality="high", resolution="1024x1024")
+
+    await_args = zhipu_request.await_args
+    assert await_args is not None
+    assert await_args.kwargs["data"]["quality"] == "hd"
+
+
+@pytest.mark.asyncio
+async def test_zhipu_cogview_quality_maps_both_levels(zhipu_request: AsyncMock) -> None:
+    """CogView requests map tool quality to the standard/hd API values."""
+    provider = ZhipuAI(token=TEST_TOKEN)
+
+    await _generate_via_service(provider, "ZhipuAI", "cogview-4-250304", quality="medium", resolution="1024x1024")
+    await_args = zhipu_request.await_args
+    assert await_args is not None
+    assert await_args.kwargs["data"]["quality"] == "standard"
+
+    await _generate_via_service(provider, "ZhipuAI", "cogview-4-250304", quality="high", resolution="1024x1024")
+    await_args = zhipu_request.await_args
+    assert await_args is not None
+    assert await_args.kwargs["data"]["quality"] == "hd"
+
+
+@pytest.mark.asyncio
 async def test_minimax_aspect_reaches_payload(minimax_request: AsyncMock) -> None:
     """A supported per-call aspect replaces the global aspect in the Minimax payload."""
     provider = Minimax(token=TEST_TOKEN)
@@ -281,6 +325,44 @@ async def test_minimax_aspect_reaches_payload(minimax_request: AsyncMock) -> Non
     await_args = minimax_request.await_args
     assert await_args is not None
     assert await_args.kwargs["data"]["aspect_ratio"] == "21:9"
+    assert "width" not in await_args.kwargs["data"]
+    assert "height" not in await_args.kwargs["data"]
+
+
+@pytest.mark.asyncio
+async def test_minimax_explicit_size_reaches_payload_and_omits_aspect(
+    minimax_request: AsyncMock, minimax_download: AsyncMock
+) -> None:
+    """An explicit WxH resolution is sent as width/height with aspect_ratio omitted."""
+    provider = Minimax(token=TEST_TOKEN)
+
+    result = await _generate_via_service(provider, "Minimax", "image-01", resolution="1024x768", aspect_ratio="21:9")
+
+    await_args = minimax_request.await_args
+    assert await_args is not None
+    payload = await_args.kwargs["data"]
+    assert payload["width"] == 1024
+    assert payload["height"] == 768
+    assert "aspect_ratio" not in payload
+    assert "prompt_optimizer" not in payload
+    minimax_download.assert_awaited_once_with(url="https://example.com/mm.png")
+    assert isinstance(result[0], BytesIO)
+    assert result[0].getvalue() == b"image-bytes"
+
+
+@pytest.mark.asyncio
+async def test_minimax_default_model_fallback(minimax_request: AsyncMock, minimax_download: AsyncMock) -> None:
+    """A None model falls back to the provider default instead of serializing null."""
+    provider = Minimax(token=TEST_TOKEN)
+
+    result = await provider.get_images(prompt="a cat", model=None)
+
+    await_args = minimax_request.await_args
+    assert await_args is not None
+    assert await_args.kwargs["data"]["model"] == "image-01"
+    assert await_args.kwargs["data"]["aspect_ratio"] == gpt_settings.image_aspect_ratio
+    assert len(result) == 1
+    assert isinstance(result[0], BytesIO)
 
 
 @pytest.mark.asyncio
