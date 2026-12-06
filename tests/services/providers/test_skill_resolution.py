@@ -28,7 +28,7 @@ class TestGetPackageSkills:
     def test_package_skills_discovered_from_real_dir(self) -> None:
         skills = get_package_skills()
 
-        assert len(skills) >= 10
+        assert len(skills) >= 9
         for name in STABLE_PACKAGE_SKILLS:
             assert name in skills
             assert skills[name]  # non-empty description

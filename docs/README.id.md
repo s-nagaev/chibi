@@ -97,7 +97,7 @@ Selain instance bawaan `CustomOpenAI`, Anda dapat mendefinisikan instance bernam
 
 ### Penyedia multimodal (opsional)
 
-- **Gambar:** Google (Imagen, Nano Banana), OpenAI (GPT Image), Alibaba (Qwen Image, Wan), xAI (Grok Imagine), ZhipuAI (GLM Image, CogView), MiniMax (Image-01), dan penjual kembali-agregator apa pun yang menyediakan akses ke model pembuatan gambar
+- **Gambar:** Google (Nano Banana), OpenAI (GPT Image), Alibaba (Qwen Image, Wan), xAI (Grok Imagine), ZhipuAI (GLM Image, CogView), MiniMax (Image-01), dan penjual kembali-agregator apa pun yang menyediakan akses ke model pembuatan gambar
 - **Video:** Alibaba (Wan), ZhipuAI (CogVideoX), MiniMax (Hailuo); batas bulanan per pengguna dapat dikonfigurasi melalui variabel lingkungan `VIDEO_GENERATIONS_LIMIT`
 - **Musik:** Suno, ElevenLabs Music
 - **Suara (TTS/STT):** ElevenLabs, OpenAI (GPT-4o Transcribe / TTS), Gemini (Transcribe), Together AI (Whisper, Kokoro), Xiaomi (MiMo TTS), StepFun (Step-Audio), Custom OpenAI-compatible (self-hosted)
@@ -197,7 +197,7 @@ Setiap penyedia memerlukan kunci API sendiri. Berikut adalah tautan langsung:
 - **OpenAI** (GPT, DALL·E): [platform.openai.com/api-keys](https://platform.openai.com/api-keys)
 - **StepFun** (Step): [platform.stepfun.ai/interface-key](https://platform.stepfun.ai/interface-key)
 - **Anthropic** (Claude): [console.anthropic.com](https://console.anthropic.com/)
-- **Google** (Gemini, Nano Banana, Imagen): [aistudio.google.com/apikey](https://aistudio.google.com/app/apikey)
+- **Google** (Gemini, Nano Banana): [aistudio.google.com/apikey](https://aistudio.google.com/app/apikey)
 - **DeepSeek**: [platform.deepseek.com](https://platform.deepseek.com/)
 - **xAI** (Grok): [console.x.ai](https://console.x.ai/)
 - **Alibaba** (Qwen, Wan): [modelstudio.console.alibabacloud.com](https://modelstudio.console.alibabacloud.com?tab=playground#/api-key)
@@ -276,7 +276,7 @@ Hubungkan Chibi ke tools dan layanan eksternal (atau buat sendiri):
 Jika sebuah tool bisa diekspos via MCP, Chibi bisa belajar menggunakannya.
 
 ### 🎨 Generasi konten kaya
-- **Gambar:** Nano Banana, Imagen, Qwen, Wan, GPT Image, Grok Imagine, GLM Image
+- **Gambar:** Nano Banana, Qwen, Wan, GPT Image, Grok Imagine, GLM Image
 - **Video:** Wan (Alibaba), CogVideoX (ZhipuAI), Hailuo (MiniMax)
 - **Musik:** Suno (termasuk custom mode: style/lyrics/vocal)
 - **Suara:** transkripsi + text-to-speech (ElevenLabs, OpenAI)

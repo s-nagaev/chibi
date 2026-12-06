@@ -57,7 +57,7 @@ OPENAI_API_KEY=
 # Claude models. https://console.anthropic.com/settings/keys
 ANTHROPIC_API_KEY=
 
-# Gemini, Nano Banana, Imagen models. https://makersuite.google.com/app/apikey
+# Gemini, Nano Banana models. https://makersuite.google.com/app/apikey
 GEMINI_API_KEY=
 
 # Grok from xAI. https://console.x.ai/
@@ -275,7 +275,7 @@ MODELS_BLACKLIST=
 # Comma-separated list of allowed image generation models
 # When set, image model listings and image generation are limited to these models,
 # and MODELS_WHITELIST / MODELS_BLACKLIST do not apply to image models
-# Example: "dall-e-3,gpt-image-2,models/imagen-4.0-generate-001"
+# Example: "dall-e-3,gpt-image-2,models/gemini-nano-banana-2.1"
 IMAGE_MODELS_WHITELIST=
 
 # Comma-separated list of allowed tools
@@ -354,9 +354,6 @@ IMAGE_SIZE_OPENAI=1536x1024
 
 # Image size for Nano Banana provider: 1K, 2K, or 4K (default: 2K)
 IMAGE_SIZE_NANO_BANANA=2K
-
-# Image size for Imagen provider: 1K or 2K (default: 2K)
-IMAGE_SIZE_IMAGEN=2K
 
 # Image size for Alibaba provider (default: 1664*928)
 IMAGE_SIZE_ALIBABA=1664*928

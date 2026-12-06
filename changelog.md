@@ -14,7 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **IDE clients receive `tool_event` frames for subagent tool calls.** A client that declares the `tool_events` capability now sees the same start and end frames around subagent tool calls as around regular ones: `start` carries the tool name and its arguments, `end` carries the success flag and a truncated result preview, and both carry the subagent name so the client can attach each tool call to the subagent row it belongs to.
 
 ### Changed
+- **The Gemini default image model is Nano Banana again.** Google retired every Imagen model on 2026-08-17, so the previous default (`imagen-4.0-fast-generate-001`) hit a dead endpoint and image generation failed; the provider default is now `models/gemini-nano-banana-2.1`, and the unused `IMAGE_SIZE_IMAGEN` setting was removed from the generated configuration.
 - **The delegate tool takes the model target as a single `provider/model` string.** The new `provider_and_model` parameter matches case-insensitively and splits on the first slash; the legacy separate `provider_name` and `model_name` parameters are no longer accepted.
+
+### Removed
+- **The Imagen prompting skill ships no longer.** It guided prompt writing for a model Google shut down, so following it could only produce failing calls.
 
 ### Fixed
 - **Media and uploads are no longer re-stamped onto later turns.** The per-turn attachment state on a reused interface is reset once a turn's attachments are persisted, so background subagent turns no longer attach the previous turn's media to their own messages (this caused duplicate video bubbles in desktop clients during consecutive background turns). A fresh prompt turn also drops media left behind by a turn that never persists a message, such as the `/imagine` command, while a tool-response turn keeps media a background tool sent while finishing.

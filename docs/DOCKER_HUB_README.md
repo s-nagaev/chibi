@@ -57,7 +57,7 @@ Built for the moment you need more than "an AI tool": a **partner** that coordin
 **Supported Providers:**
 **LLMs:** OpenAI · Anthropic · Google Gemini · DeepSeek · xAI · Mistral AI · Alibaba (Qwen) · Moonshot AI · MiniMax · ZhipuAI · Cloudflare Workers AI
 **OpenAI-compatible:** Ollama · vLLM · LM Studio · any OpenAI-compatible API
-**Image Generation:** Google (Imagen, Nano Banana) · OpenAI (DALL·E) · Alibaba · xAI · Wan · ZhipuAI · MiniMax
+**Image Generation:** Google (Nano Banana) · OpenAI (DALL·E) · Alibaba · xAI · Wan · ZhipuAI · MiniMax
 **Music:** Suno · **Voice:** ElevenLabs · MiniMax · OpenAI (Whisper)
 
 ---

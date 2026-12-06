@@ -97,7 +97,7 @@ Además de la instancia integrada `CustomOpenAI`, puedes definir instancias con 
 
 ### Proveedores multimodales (opcional)
 
-- **Imágenes:** Google (Imagen, Nano Banana), OpenAI (GPT Image), Alibaba (Qwen Image, Wan), xAI (Grok Imagine), ZhipuAI (GLM Image, CogView), MiniMax (Image-01), y cualquier revendedor-agregador que proporcione acceso a modelos de generación de imágenes
+- **Imágenes:** Google (Nano Banana), OpenAI (GPT Image), Alibaba (Qwen Image, Wan), xAI (Grok Imagine), ZhipuAI (GLM Image, CogView), MiniMax (Image-01), y cualquier revendedor-agregador que proporcione acceso a modelos de generación de imágenes
 - **Vídeo:** Alibaba (Wan), ZhipuAI (CogVideoX), MiniMax (Hailuo); el límite mensual por usuario se configura con la variable de entorno `VIDEO_GENERATIONS_LIMIT`
 - **Música:** Suno, ElevenLabs Music
 - **Voz (TTS/STT):** ElevenLabs, OpenAI (GPT-4o Transcribe / TTS), Gemini (Transcribe), Together AI (Whisper, Kokoro), Xiaomi (MiMo TTS), StepFun (Step-Audio), Custom OpenAI-compatible (self-hosted)
@@ -197,7 +197,7 @@ Cada proveedor requiere su propia clave API. Aquí están los enlaces directos:
 - **OpenAI** (GPT, DALL·E): [platform.openai.com/api-keys](https://platform.openai.com/api-keys)
 - **StepFun** (Step): [platform.stepfun.ai/interface-key](https://platform.stepfun.ai/interface-key)
 - **Anthropic** (Claude): [console.anthropic.com](https://console.anthropic.com/)
-- **Google** (Gemini, Nano Banana, Imagen): [aistudio.google.com/apikey](https://aistudio.google.com/app/apikey)
+- **Google** (Gemini, Nano Banana): [aistudio.google.com/apikey](https://aistudio.google.com/app/apikey)
 - **DeepSeek**: [platform.deepseek.com](https://platform.deepseek.com/)
 - **xAI** (Grok): [console.x.ai](https://console.x.ai/)
 - **Alibaba** (Qwen, Wan): [modelstudio.console.alibabacloud.com](https://modelstudio.console.alibabacloud.com?tab=playground#/api-key)
@@ -276,7 +276,7 @@ Conecta Chibi a herramientas y servicios externos (o crea los tuyos):
 Si una herramienta puede exponerse vía MCP, Chibi puede aprender a usarla.
 
 ### 🎨 Generación de contenido enriquecido
-- **Imágenes:** Nano Banana, Imagen, Qwen, Wan, GPT Image, Grok Imagine, GLM Image
+- **Imágenes:** Nano Banana, Qwen, Wan, GPT Image, Grok Imagine, GLM Image
 - **Vídeo:** Wan (Alibaba), CogVideoX (ZhipuAI), Hailuo (MiniMax)
 - **Música:** Suno (incluye modo personalizado: estilo/letra/voces)
 - **Voz:** transcripción + texto a voz (ElevenLabs, OpenAI)

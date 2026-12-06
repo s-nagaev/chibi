@@ -32,8 +32,8 @@ class TestImageModelsWhitelistParsing:
 
     def test_parses_and_strips_values(self) -> None:
         """Comma-separated values are split and stripped."""
-        settings = GPTSettings(IMAGE_MODELS_WHITELIST="dall-e-3, gpt-image-2 ,models/imagen-4.0-generate-001")
-        assert settings.image_models_whitelist == ["dall-e-3", "gpt-image-2", "models/imagen-4.0-generate-001"]
+        settings = GPTSettings(IMAGE_MODELS_WHITELIST="dall-e-3, gpt-image-2 ,models/gemini-nano-banana-2.1")
+        assert settings.image_models_whitelist == ["dall-e-3", "gpt-image-2", "models/gemini-nano-banana-2.1"]
 
     def test_single_value(self) -> None:
         """A single value parses to a one-element list."""
