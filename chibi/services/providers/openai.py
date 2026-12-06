@@ -96,6 +96,7 @@ class OpenAI(OpenAIFriendlyProvider):
         interface: UserInterface | None = None,
         track_prompt_size: bool = False,
         max_tokens: int | None = None,
+        tool_interface: UserInterface | None = None,
     ) -> tuple[ChatResponseSchema, list[Message]]:
         """Get a chat response with Responses API fallback to Chat Completions.
 
@@ -116,6 +117,8 @@ class OpenAI(OpenAIFriendlyProvider):
                 request without an interface, or None.
             max_tokens: Optional per-call output-token cap; overrides the
                 instance-level value when provided, exact old behavior when None.
+            tool_interface: Optional detached interface injected only into the
+                tool layer of the request; loop seams keep ``interface=None``.
 
         Returns:
             A tuple of the chat response schema and updated messages list.
@@ -145,6 +148,7 @@ class OpenAI(OpenAIFriendlyProvider):
                 caller_storage_id=caller_storage_id,
                 caller_thread_id=caller_thread_id,
                 max_tokens=max_tokens,
+                tool_interface=tool_interface,
             )
         except (BadRequestError, NotFoundError) as e:
             # Dead in practice: OpenAIFriendlyProvider.__getattribute__
@@ -179,6 +183,7 @@ class OpenAI(OpenAIFriendlyProvider):
                 caller_storage_id=caller_storage_id,
                 caller_thread_id=caller_thread_id,
                 max_tokens=max_tokens,
+                tool_interface=tool_interface,
             )
             new_messages = messages[history_size:] + fallback_messages
             return response, new_messages
@@ -438,6 +443,7 @@ class OpenAI(OpenAIFriendlyProvider):
         track_prompt_size: bool = False,
         max_tokens: int | None = None,
         repair_used: bool = False,
+        tool_interface: UserInterface | None = None,
     ) -> tuple[ChatResponseSchema, list[Message]]:
         """Get a chat response using the OpenAI Responses API.
 
@@ -457,6 +463,8 @@ class OpenAI(OpenAIFriendlyProvider):
                 request without an interface, or None.
             max_tokens: Optional per-call output-token cap; overrides the
                 instance-level value when provided, exact old behavior when None.
+            tool_interface: Optional detached interface injected only into the
+                tool layer of the request; loop seams keep ``interface=None``.
 
         Returns:
             A tuple of the chat response schema and updated messages list.
@@ -608,6 +616,7 @@ class OpenAI(OpenAIFriendlyProvider):
                         caller_thread_id=caller_thread_id,
                         max_tokens=max_tokens,
                         repair_used=retried,
+                        tool_interface=tool_interface,
                     ),
                 )
             if verdict.misuse is not None:
@@ -697,6 +706,7 @@ class OpenAI(OpenAIFriendlyProvider):
                             caller_thread_id=caller_thread_id,
                             max_tokens=max_tokens,
                             repair_used=retried,
+                            tool_interface=tool_interface,
                         ),
                     )
                 return ChatResponseSchema(
@@ -711,6 +721,7 @@ class OpenAI(OpenAIFriendlyProvider):
             interface=interface,
             caller_storage_id=caller_storage_id,
             caller_thread_id=caller_thread_id,
+            tool_interface=tool_interface,
         )
 
         assistant_message = Message(
@@ -763,6 +774,7 @@ class OpenAI(OpenAIFriendlyProvider):
             caller_thread_id=caller_thread_id,
             max_tokens=max_tokens,
             repair_used=repair_used,
+            tool_interface=tool_interface,
         )
 
     async def ocr(self, pdf: bytes, model: str | None = None) -> VisionResultSchema:

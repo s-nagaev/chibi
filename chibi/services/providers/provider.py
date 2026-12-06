@@ -429,6 +429,7 @@ class Provider(ABC):
         interface: UserInterface | None = None,
         track_prompt_size: bool = False,
         max_tokens: int | None = None,
+        tool_interface: UserInterface | None = None,
     ) -> tuple[ChatResponseSchema, list[Message]]:
         """Request a chat completion.
 
@@ -641,6 +642,7 @@ class Provider(ABC):
         caller_thread_id: int,
         user_id: int | None = None,
         interface: UserInterface | None = None,
+        tool_interface: UserInterface | None = None,
     ) -> list[ToolResponseSchema]:
         """Execute tool calls, injecting the originating session identity.
 
@@ -649,6 +651,13 @@ class Provider(ABC):
         caller options (sub-agent requests have no interface). Tools resolve
         their thread context via these fields when the interface is absent.
 
+        ``tool_interface`` is a tool-layer-only override: it replaces the
+        interface inside the injected tool payloads while every other LLM-loop
+        seam (tool offering, terminal interception, turn-end validation,
+        streaming) keeps seeing the original ``interface``. Sub-agent requests
+        pass a detached identity-only interface here so media tools can resolve
+        identity without gaining a user channel.
+
         Args:
             calls: Tool calls requested by the model.
             caller_model: The model that issued the tool calls.
@@ -656,6 +665,8 @@ class Provider(ABC):
             user_id: The storage ID of the user, or None if unavailable.
             interface: The interface of the top-level request, or None for
                 internal (sub-agent) requests.
+            tool_interface: Optional detached interface injected only into
+                the tool payloads, or None to use ``interface``.
             caller_storage_id: Session storage ID propagated from a parent
                 request without an interface, or None.
             caller_thread_id: Session thread ID propagated from a parent
@@ -673,7 +684,7 @@ class Provider(ABC):
 
         tool_context: dict[str, Any] = {
             "user_id": user_id,
-            "interface": interface,
+            "interface": tool_interface or interface,
             "caller_model": caller_model,
             "caller_provider": caller_provider,
             "caller_storage_id": context_storage_id,
@@ -946,6 +957,7 @@ class OpenAIFriendlyProvider(Provider, Generic[P, R]):
         interface: UserInterface | None = None,
         track_prompt_size: bool = False,
         max_tokens: int | None = None,
+        tool_interface: UserInterface | None = None,
     ) -> tuple[ChatResponseSchema, list[Message]]:
         model = model or self.default_model
 
@@ -972,6 +984,7 @@ class OpenAIFriendlyProvider(Provider, Generic[P, R]):
             caller_storage_id=caller_storage_id,
             caller_thread_id=caller_thread_id,
             max_tokens=max_tokens,
+            tool_interface=tool_interface,
         )
         # Every loop iteration mirrors the messages it wants persisted into
         # the call-owned mirror copy (including normalized terminal messages
@@ -1079,6 +1092,7 @@ class OpenAIFriendlyProvider(Provider, Generic[P, R]):
         track_prompt_size: bool = False,
         max_tokens: int | None = None,
         repair_used: bool = False,
+        tool_interface: UserInterface | None = None,
     ) -> tuple[ChatResponseSchema, list[ChatCompletionMessageParam]]:
         dialog: list[ChatCompletionMessageParam]
         if not system_prompt:
@@ -1201,6 +1215,7 @@ class OpenAIFriendlyProvider(Provider, Generic[P, R]):
                         caller_thread_id=caller_thread_id,
                         max_tokens=max_tokens,
                         repair_used=retried,
+                        tool_interface=tool_interface,
                     ),
                 )
             if verdict.misuse is not None:
@@ -1299,6 +1314,7 @@ class OpenAIFriendlyProvider(Provider, Generic[P, R]):
                             caller_thread_id=caller_thread_id,
                             max_tokens=max_tokens,
                             repair_used=retried,
+                            tool_interface=tool_interface,
                         ),
                     )
                 return ChatResponseSchema(
@@ -1313,6 +1329,7 @@ class OpenAIFriendlyProvider(Provider, Generic[P, R]):
             interface=interface,
             caller_storage_id=caller_storage_id,
             caller_thread_id=caller_thread_id,
+            tool_interface=tool_interface,
         )
 
         for tool_call, result in zip(tool_calls, results):
@@ -1378,6 +1395,7 @@ class OpenAIFriendlyProvider(Provider, Generic[P, R]):
             caller_thread_id=caller_thread_id,
             max_tokens=max_tokens,
             repair_used=repair_used,
+            tool_interface=tool_interface,
         )
 
     def get_reasoning_effort_value(self, model_name: str) -> ReasoningEffort | OpenAIOmit | None:
@@ -1939,6 +1957,7 @@ class AnthropicFriendlyProvider(RestApiFriendlyProvider):
         interface: UserInterface | None = None,
         track_prompt_size: bool = False,
         max_tokens: int | None = None,
+        tool_interface: UserInterface | None = None,
     ) -> tuple[ChatResponseSchema, list[Message]]:
         model = model or self.default_model
 
@@ -1969,6 +1988,7 @@ class AnthropicFriendlyProvider(RestApiFriendlyProvider):
             caller_storage_id=caller_storage_id,
             caller_thread_id=caller_thread_id,
             max_tokens=max_tokens,
+            tool_interface=tool_interface,
         )
         # Every loop iteration mirrors the messages it wants persisted into
         # the call-owned mirror copy (including normalized terminal messages
@@ -1990,6 +2010,7 @@ class AnthropicFriendlyProvider(RestApiFriendlyProvider):
         track_prompt_size: bool = False,
         max_tokens: int | None = None,
         repair_used: bool = False,
+        tool_interface: UserInterface | None = None,
     ) -> tuple[ChatResponseSchema, list[MessageParam]]:
         prepared_system_prompt = await prepare_system_prompt(
             base_system_prompt=system_prompt,
@@ -2079,6 +2100,7 @@ class AnthropicFriendlyProvider(RestApiFriendlyProvider):
                         caller_thread_id=caller_thread_id,
                         max_tokens=max_tokens,
                         repair_used=retried,
+                        tool_interface=tool_interface,
                     ),
                 )
             if verdict.misuse is not None:
@@ -2198,6 +2220,7 @@ class AnthropicFriendlyProvider(RestApiFriendlyProvider):
                             caller_thread_id=caller_thread_id,
                             max_tokens=max_tokens,
                             repair_used=retried,
+                            tool_interface=tool_interface,
                         ),
                     )
                 return ChatResponseSchema(
@@ -2212,6 +2235,7 @@ class AnthropicFriendlyProvider(RestApiFriendlyProvider):
             interface=interface,
             caller_storage_id=caller_storage_id,
             caller_thread_id=caller_thread_id,
+            tool_interface=tool_interface,
         )
 
         for tool_call_part, result in zip(tool_call_parts, results):
@@ -2266,6 +2290,7 @@ class AnthropicFriendlyProvider(RestApiFriendlyProvider):
             caller_thread_id=caller_thread_id,
             max_tokens=max_tokens,
             repair_used=repair_used,
+            tool_interface=tool_interface,
         )
 
     async def moderate_command(self, cmd: str, model: str | None = None) -> ModeratorsAnswer:

@@ -446,6 +446,7 @@ class MistralAI(RestApiFriendlyProvider):
         interface: UserInterface | None = None,
         track_prompt_size: bool = False,
         max_tokens: int | None = None,
+        tool_interface: UserInterface | None = None,
     ) -> tuple[ChatResponseSchema, list[Message]]:
         model = model or self.default_model
 
@@ -472,6 +473,7 @@ class MistralAI(RestApiFriendlyProvider):
             caller_storage_id=caller_storage_id,
             caller_thread_id=caller_thread_id,
             max_tokens=max_tokens,
+            tool_interface=tool_interface,
         )
         # Every loop iteration mirrors the messages it wants persisted into
         # the call-owned mirror copy (including normalized terminal messages
@@ -496,6 +498,7 @@ class MistralAI(RestApiFriendlyProvider):
         track_prompt_size: bool = False,
         max_tokens: int | None = None,
         repair_used: bool = False,
+        tool_interface: UserInterface | None = None,
     ) -> tuple[ChatResponseSchema, list[MistralMessageParam]]:
         """Run one model round: prepare the prompt, call the model and dispatch its tool calls.
 
@@ -598,6 +601,7 @@ class MistralAI(RestApiFriendlyProvider):
                         caller_thread_id=caller_thread_id,
                         max_tokens=max_tokens,
                         repair_used=retried,
+                        tool_interface=tool_interface,
                     ),
                 )
             if verdict.misuse is not None:
@@ -715,6 +719,7 @@ class MistralAI(RestApiFriendlyProvider):
                             caller_thread_id=caller_thread_id,
                             max_tokens=max_tokens,
                             repair_used=retried,
+                            tool_interface=tool_interface,
                         ),
                     )
                 return ChatResponseSchema(
@@ -729,6 +734,7 @@ class MistralAI(RestApiFriendlyProvider):
             interface=interface,
             caller_storage_id=caller_storage_id,
             caller_thread_id=caller_thread_id,
+            tool_interface=tool_interface,
         )
 
         for tool_call, result in zip(tool_calls, results):
@@ -787,6 +793,7 @@ class MistralAI(RestApiFriendlyProvider):
             caller_thread_id=caller_thread_id,
             max_tokens=max_tokens,
             repair_used=repair_used,
+            tool_interface=tool_interface,
         )
 
     async def moderate_command(self, cmd: str, model: str | None = None) -> ModeratorsAnswer:

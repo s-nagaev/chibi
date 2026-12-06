@@ -2,6 +2,8 @@ from abc import ABC
 from io import BytesIO
 from typing import Any, Protocol, runtime_checkable
 
+from chibi.models import AttachmentKind, AttachmentMeta
+
 
 @runtime_checkable
 class EditorContextProvider(Protocol):
@@ -18,6 +20,34 @@ class UserInterface(ABC):
     delta_emitted: bool = False
     streaming_enabled: bool = False
     non_streaming_fallback_error: tuple[str, BaseException] | None = None
+    delivers_to_user: bool = True
+
+    async def save_media(
+        self,
+        data: bytes,
+        filename: str | None = None,
+        mime_type: str | None = None,
+        kind: AttachmentKind = "image",
+    ) -> AttachmentMeta:
+        """Persist media bytes into the backend attachment storage.
+
+        Only detached interfaces (``delivers_to_user == False``) implement
+        this: instead of sending media to the user they persist it and hand
+        the metadata back to the calling model.
+
+        Args:
+            data: Raw media bytes to persist.
+            filename: Display filename hint; sanitized and kept as metadata only.
+            mime_type: Known MIME type; guessed from the filename when omitted.
+            kind: Presentation kind of the media.
+
+        Returns:
+            Metadata pointing at the written file inside the media storage.
+
+        Raises:
+            NotImplementedError: On interfaces that deliver media to the user.
+        """
+        raise NotImplementedError
 
     @property
     def chat_id(self) -> str | int:

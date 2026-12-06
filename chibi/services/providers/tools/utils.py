@@ -2,7 +2,9 @@ import asyncio
 import datetime
 import json
 import urllib.parse
+from collections.abc import Awaitable, Callable
 from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ParamSpec, TypedDict, TypeVar, Unpack
 
@@ -15,7 +17,8 @@ from loguru import logger
 from chibi.config import gpt_settings
 from chibi.constants import get_sub_executor_prompt
 from chibi.interfaces.interface import UserInterface
-from chibi.models import Message, ModelsUnavailableError
+from chibi.interfaces.subagent_interface import SubagentInterface
+from chibi.models import AttachmentKind, Message, ModelsUnavailableError
 from chibi.schemas.app import ChatResponseSchema, ModelChangeSchema
 from chibi.services.failover import (
     FailoverPair,
@@ -45,6 +48,132 @@ class AdditionalOptions(TypedDict, total=False):
     caller_storage_id: int
     caller_thread_id: int
     interface: UserInterface | None
+
+
+def delivers_to_user(interface: UserInterface | None) -> bool:
+    """Report whether an interface may deliver content to the user.
+
+    Args:
+        interface: The interface of the current request, or None.
+
+    Returns:
+        False only for detached interfaces (e.g. sub-agents) whose delivery
+        channels are structurally closed; None and every normal interface
+        report True.
+    """
+    if interface is None:
+        return True
+    return bool(getattr(interface, "delivers_to_user", True))
+
+
+def require_delivering_interface(interface: UserInterface, tool_name: str) -> None:
+    """Reject parent-only tools on detached interfaces.
+
+    Args:
+        interface: The interface resolved from the tool invocation.
+        tool_name: Name of the tool, for the error message.
+
+    Raises:
+        ToolException: If the interface cannot deliver to the user.
+    """
+    if not delivers_to_user(interface):
+        raise ToolException(
+            f"Tool '{tool_name}' is parent-only: subagents cannot deliver to the user. "
+            "Report the result (or the saved file path) to the parent model instead."
+        )
+
+
+async def resolve_media_bytes(source: bytes | BytesIO | str) -> bytes:
+    """Resolve generated media into raw bytes.
+
+    Args:
+        source: Raw bytes, an ``http(s)`` URL, a local file path or a
+            ``BytesIO`` buffer produced by a media-generation service.
+
+    Returns:
+        The raw media bytes.
+
+    Raises:
+        ToolException: If a URL cannot be downloaded or a path does not
+            point to an existing file.
+    """
+    if isinstance(source, BytesIO):
+        return source.getvalue()
+    if isinstance(source, bytes):
+        return source
+    if is_remote_url(source):
+        data = await download(source)
+        if data is None:
+            raise ToolException(f"Failed to download generated media from {source}")
+        return data
+    path = Path(source).expanduser().resolve()
+    if not path.is_file():
+        raise ToolException(f"Generated media file not found: {path}")
+    return await read_local_file(path)
+
+
+async def store_media(
+    interface: UserInterface,
+    data: bytes,
+    filename: str | None,
+    mime_type: str | None,
+    kind: AttachmentKind,
+) -> dict[str, Any]:
+    """Persist media on a detached interface and describe the saved file.
+
+    Args:
+        interface: Detached interface (``delivers_to_user == False``) whose
+            ``save_media`` writes into the parent session's media storage.
+        data: Raw media bytes to persist.
+        filename: Display filename hint.
+        mime_type: Known MIME type hint.
+        kind: Presentation kind of the media.
+
+    Returns:
+        The documented result dict with ``delivered: False`` so the parent
+        model learns where the file is and that it must deliver it itself.
+    """
+    meta = await interface.save_media(data=data, filename=filename, mime_type=mime_type, kind=kind)
+    return {
+        "path": meta.path,
+        "filename": meta.filename,
+        "mime_type": meta.mime_type,
+        "kind": meta.kind,
+        "size": meta.size,
+        "delivered": False,
+        "note": "Media was saved for the parent model to deliver; subagents cannot message the user.",
+    }
+
+
+async def deliver_or_store_media(
+    interface: UserInterface,
+    deliver: Callable[[], Awaitable[None]],
+    data: bytes,
+    filename: str | None,
+    mime_type: str | None,
+    kind: AttachmentKind,
+    detail: str,
+) -> dict[str, Any]:
+    """Uniform media-tool ending: deliver to the user or persist for the parent.
+
+    Args:
+        interface: The interface resolved from the tool invocation.
+        deliver: Zero-argument coroutine that performs the existing
+            user-facing delivery (``interface.send_*``) when allowed.
+        data: Raw media bytes to persist on the detached path.
+        filename: Display filename hint for the saved file.
+        mime_type: Known MIME type hint for the saved file.
+        kind: Presentation kind of the media.
+        detail: Confirmation message returned on the delivering path.
+
+    Returns:
+        ``{"detail": ...}`` after a successful delivery, or the documented
+        saved-file dict with ``delivered: False`` when nothing may be sent.
+    """
+    if delivers_to_user(interface):
+        await deliver()
+        return {"detail": detail}
+    return await store_media(interface=interface, data=data, filename=filename, mime_type=mime_type, kind=kind)
 
 
 def resolve_session_context(**kwargs: Unpack[AdditionalOptions]) -> tuple[int, int]:
@@ -177,6 +306,7 @@ async def get_sub_agent_response(
     provider_name: str,
     caller_storage_id: int,
     caller_thread_id: int,
+    tool_interface: SubagentInterface | None = None,
 ) -> ChatResponseSchema:
     """Run a one-shot sub-agent request sharing the parent turn's session context.
 
@@ -185,7 +315,10 @@ async def get_sub_agent_response(
     directory as the parent thread) and into every tool invocation the sub-agent
     issues (via ``caller_storage_id``/``caller_thread_id``), so tools like
     ``set_working_dir`` mutate the same thread-scoped slot. The parent's
-    interface object is deliberately NOT propagated to avoid reentrancy.
+    interface object is deliberately NOT propagated to avoid reentrancy;
+    instead a detached :class:`SubagentInterface` may be supplied, which is
+    injected into the tool layer only (``tool_context["interface"]``) while
+    the LLM-loop seams keep seeing ``interface=None``.
 
     Args:
         db: The database instance.
@@ -195,6 +328,8 @@ async def get_sub_agent_response(
         provider_name: The LLM provider the sub-agent should use.
         caller_storage_id: Parent session storage ID, or None when unknown.
         caller_thread_id: Parent session thread ID, or None when unknown.
+        tool_interface: Optional detached interface for the tool layer;
+            carries parent identity, cannot deliver to the user.
 
     Returns:
         The sub-agent chat response.
@@ -238,6 +373,7 @@ async def get_sub_agent_response(
                 system_prompt=get_sub_executor_prompt(gpt_settings.filesystem_access),
                 caller_storage_id=caller_storage_id,
                 caller_thread_id=caller_thread_id,
+                tool_interface=tool_interface,
             ),
             on_fallback=_log_subagent_fallback,
             on_failure=_log_subagent_failure,

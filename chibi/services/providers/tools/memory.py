@@ -10,7 +10,11 @@ from chibi.models import Message
 from chibi.services.events.cwd_events import cwd_tracker
 from chibi.services.providers.tools.exceptions import ToolException
 from chibi.services.providers.tools.tool import ChibiTool
-from chibi.services.providers.tools.utils import AdditionalOptions, resolve_session_context
+from chibi.services.providers.tools.utils import (
+    AdditionalOptions,
+    require_delivering_interface,
+    resolve_session_context,
+)
 from chibi.services.user import (
     activate_llm_skill,
     build_compaction_seed,
@@ -223,6 +227,7 @@ class ClearToolCallHistoryTool(ChibiTool):
         if not user_id:
             raise ToolException("This function requires user_id to be automatically provided.")
         interface = cls.get_interface(kwargs=kwargs)
+        require_delivering_interface(interface, tool_name=cls.name)
 
         logger.log("TOOL", f"[{kwargs.get('caller_model', 'unknown model')}] Clearing tool call history")
         await drop_tool_call_history(storage_id=user_id, thread_id=interface.thread_id)
@@ -263,6 +268,7 @@ class SummarizeHistoryTool(ChibiTool):
         if not user_id:
             raise ToolException("This function requires user_id to be automatically provided.")
         interface = cls.get_interface(kwargs=kwargs)
+        require_delivering_interface(interface, tool_name=cls.name)
 
         if not summary or not summary.strip():
             # Same guard as the automatic compaction path: an empty summary
@@ -416,8 +422,10 @@ class SearchInConversationHistoryTool(ChibiTool):
         if not user_id:
             raise ValueError("This function requires user_id to be automatically provided.")
 
-        interface = cls.get_interface(kwargs=kwargs)
-        thread_id = interface.thread_id
+        # Read-only, thread-scoped memory search: resolved from the session
+        # context so sub-agents search the same parent thread's memory via
+        # the injected caller_thread_id (an interface is not required).
+        _, thread_id = resolve_session_context(**kwargs)
 
         results = await memory.search(
             user_id=user_id,
