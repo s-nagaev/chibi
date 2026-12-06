@@ -454,10 +454,9 @@ async def test_all_gemini_client_construction_sites_receive_http_options(
     _RecordingGenaiClient.init_kwargs = []
 
     await provider._generate_content(model="models/gemini-3.8-flash", contents="hi", config=GenerateContentConfig())
-    await provider._generate_image_by_imagen(prompt="a cat", model="models/imagen-4.0-fast-generate-001")
     await provider.get_available_models()
 
-    assert len(_RecordingGenaiClient.init_kwargs) == 3
+    assert len(_RecordingGenaiClient.init_kwargs) == 2
     for kwargs in _RecordingGenaiClient.init_kwargs:
         assert isinstance(kwargs["http_options"], HttpOptions)
         assert isinstance(kwargs["http_options"].httpx_async_client, httpx2.AsyncClient)

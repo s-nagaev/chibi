@@ -54,19 +54,42 @@ ALIBABA_MIN_SIDE = 512
 ALIBABA_MAX_SIDE = 2048
 ALIBABA_MAX_PIXELS = 4_194_304
 GROK_MAX_SIDE = 2048
-# Zhipu CogView-4-documented size window: each side 512-2048px, divisible by 16,
-# total pixels <= 2^21. Applied conservatively to the whole GLM-Image/CogView
-# family until the glm-image constraints are verified separately.
-ZHIPU_MIN_SIDE = 512
-ZHIPU_MAX_SIDE = 2048
-ZHIPU_MAX_PIXELS = 2_097_152
-ZHIPU_MIN_PIXELS = 262_144  # 512*512: the smallest pair allowed by the side window
-ZHIPU_DEFAULT_IMAGE_SIZE = "1728x960"
+# Zhipu GLM-Image size window (z.ai image generation API reference, Dec 2026):
+# each side 1024-2048px, divisible by 32, total pixels <= 2^22.
+GLM_IMAGE_MIN_SIDE = 1024
+GLM_IMAGE_MAX_SIDE = 2048
+GLM_IMAGE_SIDE_MULTIPLE = 32
+GLM_IMAGE_MAX_PIXELS = 4_194_304  # 2^22
+GLM_IMAGE_MIN_PIXELS = 1_048_576  # 1024*1024: the smallest pair allowed by the side window
+GLM_IMAGE_DEFAULT_SIZE = "1280x1280"
+# Zhipu CogView-4 size window (same API reference): each side 512-2048px,
+# divisible by 16, total pixels <= 2^21.
+COGVIEW_MIN_SIDE = 512
+COGVIEW_MAX_SIDE = 2048
+COGVIEW_SIDE_MULTIPLE = 16
+COGVIEW_MAX_PIXELS = 2_097_152  # 2^21
+COGVIEW_MIN_PIXELS = 262_144  # 512*512: the smallest pair allowed by the side window
+COGVIEW_DEFAULT_SIZE = "1024x1024"
+# Fallback size for ZhipuAI models outside both families; valid for both windows.
+ZHIPU_DEFAULT_IMAGE_SIZE = COGVIEW_DEFAULT_SIZE
 # MiniMax image-01 aspect enum per the launch announcement (16:9, 4:3, 3:2, 2:3,
-# 3:4, 9:16, 21:9) plus the ubiquitous 1:1. Sizes are controlled via aspect_ratio
-# only; the width/height API window is out of scope until verified.
+# 3:4, 9:16, 21:9) plus the ubiquitous 1:1.
 MINIMAX_IMAGE_ASPECTS = ("1:1", "3:2", "2:3", "3:4", "4:3", "9:16", "16:9", "21:9")
 MINIMAX_DEFAULT_IMAGE_ASPECT = "16:9"
+# MiniMax image-01 explicit width/height window (MiniMax image generation API
+# reference, Dec 2026): each side 512-2048px, divisible by 8, width and height
+# only effective together. No total-pixel cap is documented beyond the side
+# bounds; 2048*2048 is the safe implied ceiling.
+MINIMAX_MIN_SIDE = 512
+MINIMAX_MAX_SIDE = 2048
+MINIMAX_SIDE_MULTIPLE = 8
+MINIMAX_MAX_PIXELS = 4_194_304
+MINIMAX_MIN_PIXELS = 262_144  # 512*512: the smallest pair allowed by the side window
+# MiniMax-H3-Image area window (MiniMax H3 image generation API reference,
+# Dec 2026): total pixels 655,360 - 20,000,000, aspect ratio 1:3 - 3:1, area
+# tiers 1K/2K/4K targeting 1024^2/2048^2/4096^2.
+MINIMAX_H3_MIN_PIXELS = 655_360
+MINIMAX_H3_MAX_PIXELS = 20_000_000
 
 DEFAULT_ASPECT_FIELD = "image_aspect_ratio"
 
@@ -1104,30 +1127,74 @@ _REGISTRY: tuple[tuple[re.Pattern[str], str | None, ImageCapability], ...] = (
         accepts_explicit_size=True,
     ),
     _family(
-        # Conservative entry from the current hardcode: the CogView-4-documented
-        # size window is applied, but quality and resolution tiers stay unsupported
-        # until the GLM-Image API capabilities are verified (see the feature
-        # backlog). Only explicit WxH per-call values are honored.
-        "zhipu-image",
-        r"^(glm-image|cogview)",
+        # Zhipu GLM-Image: sides 1024-2048 in steps of 32, up to 2^22 pixels.
+        # The z.ai/bigmodel.cn reference states glm-image supports ONLY the hd
+        # quality level, so the family carries no standard level.
+        "zhipu-glm-image",
+        r"^glm-image",
         "ZhipuAI",
-        default_size=ZHIPU_DEFAULT_IMAGE_SIZE,
-        min_side=ZHIPU_MIN_SIDE,
-        max_side=ZHIPU_MAX_SIDE,
-        max_pixels=ZHIPU_MAX_PIXELS,
-        min_pixels=ZHIPU_MIN_PIXELS,
-        side_multiple=16,
+        quality_levels=frozenset({QualityLevel.HIGH}),
+        default_quality=QualityLevel.HIGH,
+        default_size=GLM_IMAGE_DEFAULT_SIZE,
+        min_side=GLM_IMAGE_MIN_SIDE,
+        max_side=GLM_IMAGE_MAX_SIDE,
+        max_pixels=GLM_IMAGE_MAX_PIXELS,
+        min_pixels=GLM_IMAGE_MIN_PIXELS,
+        side_multiple=GLM_IMAGE_SIDE_MULTIPLE,
         accepts_explicit_size=True,
     ),
     _family(
-        # Conservative entry from the current hardcode: aspect_ratio is the only
-        # verified size control for image-01; quality/resolution stay unsupported
-        # until verified (see the feature backlog).
+        # Zhipu CogView family (cogview-4, cogview-4-250304, cogview-3-flash):
+        # sides 512-2048 in steps of 16, up to 2^21 pixels. Both documented
+        # quality levels are supported; standard is the API default.
+        "zhipu-cogview-image",
+        r"^cogview",
+        "ZhipuAI",
+        quality_levels=frozenset({QualityLevel.MEDIUM, QualityLevel.HIGH}),
+        default_quality=QualityLevel.MEDIUM,
+        default_size=COGVIEW_DEFAULT_SIZE,
+        min_side=COGVIEW_MIN_SIDE,
+        max_side=COGVIEW_MAX_SIDE,
+        max_pixels=COGVIEW_MAX_PIXELS,
+        min_pixels=COGVIEW_MIN_PIXELS,
+        side_multiple=COGVIEW_SIDE_MULTIPLE,
+        accepts_explicit_size=True,
+    ),
+    _family(
+        # MiniMax image-01: aspect enum plus explicit width/height (sides
+        # 512-2048 in steps of 8). No resolution tiers and no quality parameter.
         "minimax-image",
         r"^image-01",
         "Minimax",
         aspect_ratios=MINIMAX_IMAGE_ASPECTS,
         default_aspect=MINIMAX_DEFAULT_IMAGE_ASPECT,
+        min_side=MINIMAX_MIN_SIDE,
+        max_side=MINIMAX_MAX_SIDE,
+        max_pixels=MINIMAX_MAX_PIXELS,
+        min_pixels=MINIMAX_MIN_PIXELS,
+        side_multiple=MINIMAX_SIDE_MULTIPLE,
+        accepts_explicit_size=True,
+    ),
+    _family(
+        # Registry-only entry for the MiniMax-H3-Image / -Highspeed flagship
+        # family served by /v1/images/generations. The endpoint is area-based
+        # (total pixels 655,360 - 20,000,000, free-form aspect 1:3 - 3:1, area
+        # tiers 1K/2K/4K), so per-side bounds do not apply: a 3:1 image at the
+        # 20M-px ceiling has a ~7746px side. Tier resolution below approximates
+        # the area tiers with the tier long side; the endpoint integration
+        # itself is not wired into the provider yet.
+        "minimax-h3-image",
+        r"^minimax-h3-image",
+        "Minimax",
+        resolution_tiers=("1K", "2K", "4K"),
+        default_tier="4K",
+        default_size="4K",
+        default_aspect="1:1",
+        aspect_range=(1 / 3, 3.0),
+        min_pixels=MINIMAX_H3_MIN_PIXELS,
+        max_pixels=MINIMAX_H3_MAX_PIXELS,
+        combines_aspect_and_tier=True,
+        accepts_explicit_size=True,
     ),
 )
 

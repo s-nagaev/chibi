@@ -41,7 +41,7 @@ Chibi currently supports models from the following providers:
 *   **Seamless Provider Switching:** Change the underlying LLM provider anytime without losing the current conversation context. The history is automatically adapted for the new model.
 *   **Advanced Tooling & Recursive Delegation:** The bot leverages an enhanced suite of built-in tools for tasks like file system operations (with `FILESYSTEM_ACCESS` setting), terminal command execution (with LLM-moderated access), web searching, and more. Recursive delegation allows sub-agents to handle complex, multi-step tasks efficiently, significantly reducing token usage.
 *   **Initial Voice Interaction:** Engage with the bot using voice messages and receive audio responses. This is an initial implementation with ongoing development planned for richer voice capabilities.
-*   **Configurable Image Generation:** Request images with `Nano Banana`, `Imagen`, `Wan/Qwen`, `DALL-E` or `Grok`, with enhanced control over quality, size, aspect ratio, and quantity per request.
+*   **Configurable Image Generation:** Request images with `Nano Banana`, `Wan/Qwen`, `DALL-E` or `Grok`, with enhanced control over quality, size, aspect ratio, and quantity per request.
 *   **Music Generation:** Generate high-quality music via Suno AI by describing the style and lyrics. Use the `/image_model` command to see if Suno is available or simply ask the bot to "compose a song".
 *   **Context Management:**
     *   Automatic conversation summarization (optional) to save tokens on long conversations by replacing older parts of the history with a summary.
@@ -290,7 +290,7 @@ These keys are used when `PUBLIC_MODE` is `False`. If `PUBLIC_MODE` is `True`, t
 | `ANTHROPICCOMPATIBLE_<NAME>_API_KEY` | Registers an extra Anthropic-compatible provider instance named `<NAME>` (chat). | `None`                     |
 | `ANTHROPICCOMPATIBLE_<NAME>_URL`     | Endpoint URL for the `<NAME>` instance.    | `https://api.anthropic.com` |
 | `DEEPSEEK_API_KEY`      | API key for DeepSeek models.                      | `None`                     |
-| `GEMINI_API_KEY`        | API key for Google (Gemini & Imagen) models.      | `None`                     |
+| `GEMINI_API_KEY`        | API key for Google (Gemini) models.      | `None`                     |
 | `GOOGLE_SEARCH_API_KEY` | API key for Google Custom Search.                 | `None`                     |
 | `GOOGLE_SEARCH_CX`      | Custom Search Engine ID for Google Custom Search. | `None`                     |
 | `GROK_API_KEY`          | API key for xAI (Grok) models.                    | `None`                     |

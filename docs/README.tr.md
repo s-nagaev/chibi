@@ -97,7 +97,7 @@ Yerleşik `CustomOpenAI` örneğinin yanı sıra, ortam değişkenleriyle ek adl
 
 ### Multimodal sağlayıcılar (opsiyonel)
 
-- **Görseller:** Google (Imagen, Nano Banana), OpenAI (GPT Image), Alibaba (Qwen Image, Wan), xAI (Grok Imagine), ZhipuAI (GLM Image, CogView), MiniMax (Image-01), ve görüntü oluşturma modellerine erişim sağlayan herhangi bir satıcı-toplayıcı
+- **Görseller:** Google (Nano Banana), OpenAI (GPT Image), Alibaba (Qwen Image, Wan), xAI (Grok Imagine), ZhipuAI (GLM Image, CogView), MiniMax (Image-01), ve görüntü oluşturma modellerine erişim sağlayan herhangi bir satıcı-toplayıcı
 - **Video:** Alibaba (Wan), ZhipuAI (CogVideoX), MiniMax (Hailuo); kullanıcı başına aylık sınır `VIDEO_GENERATIONS_LIMIT` ortam değişkeni ile yapılandırılır
 - **Müzik:** Suno, ElevenLabs Music
 - **Ses (TTS/STT):** ElevenLabs, OpenAI (GPT-4o Transcribe / TTS), Gemini (Transcribe), Together AI (Whisper, Kokoro), Xiaomi (MiMo TTS), StepFun (Step-Audio), Custom OpenAI-compatible (self-hosted)
@@ -197,7 +197,7 @@ Her sağlayıcı kendi API anahtarını gerektirir. İşte doğrudan bağlantıl
 - **OpenAI** (GPT, DALL·E): [platform.openai.com/api-keys](https://platform.openai.com/api-keys)
 - **StepFun** (Step): [platform.stepfun.ai/interface-key](https://platform.stepfun.ai/interface-key)
 - **Anthropic** (Claude): [console.anthropic.com](https://console.anthropic.com/)
-- **Google** (Gemini, Nano Banana, Imagen): [aistudio.google.com/apikey](https://aistudio.google.com/app/apikey)
+- **Google** (Gemini, Nano Banana): [aistudio.google.com/apikey](https://aistudio.google.com/app/apikey)
 - **DeepSeek**: [platform.deepseek.com](https://platform.deepseek.com/)
 - **xAI** (Grok): [console.x.ai](https://console.x.ai/)
 - **Alibaba** (Qwen, Wan): [modelstudio.console.alibabacloud.com](https://modelstudio.console.alibabacloud.com?tab=playground#/api-key)
@@ -276,7 +276,7 @@ Chibi’yi harici araçlara ve servislere bağlayın (ya da kendinizinkini yazı
 Bir araç MCP üzerinden sunulabiliyorsa, Chibi onu kullanmayı öğrenebilir.
 
 ### 🎨 Zengin içerik üretimi
-- **Görseller:** Nano Banana, Imagen, Qwen, Wan, GPT Image, Grok Imagine, GLM Image
+- **Görseller:** Nano Banana, Qwen, Wan, GPT Image, Grok Imagine, GLM Image
 - **Video:** Wan (Alibaba), CogVideoX (ZhipuAI), Hailuo (MiniMax)
 - **Müzik:** Suno (custom mode dahil: stil/şarkı sözü/vokal)
 - **Ses:** transkripsiyon + metinden sese (ElevenLabs, OpenAI)

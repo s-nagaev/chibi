@@ -239,7 +239,7 @@ class GenerateImageTool(ChibiTool):
                 "Unsupported values and combinations degrade gracefully to the closest supported option "
                 "or the global default instead of failing the call. "
                 "Reference images may be passed via reference_file_ids and/or reference_paths, but only models "
-                "with image-to-image support accept them — the call fails for models without image input support. "
+                "with image-to-image support accept them; the call fails for models without image input support. "
                 "Allowed image formats: PNG, JPEG, WebP; maximum 10 reference images, 10 MB each."
             ),
             parameters={
@@ -430,7 +430,7 @@ class GenerateImageTool(ChibiTool):
             prompt: Image generation prompt.
             reference_file_ids: File IDs of previously uploaded images used as reference
                 input. Supported only by image-to-image capable models. May be combined
-                with reference_paths — a documented deviation from the vision tool's
+                with reference_paths; a documented deviation from the vision tool's
                 either-or precedent.
             reference_paths: Local filesystem paths of images used as reference input.
                 Requires filesystem access to be enabled. May be combined with

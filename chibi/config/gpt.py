@@ -62,7 +62,6 @@ class GPTSettings(BaseSettings):
     image_quality: Literal["standard", "hd", "low", "medium", "high", "auto"] = Field(default="auto")
     image_aspect_ratio: IMAGE_ASPECT_RATIO_LITERAL = Field(default="16:9")
     image_size_nano_banana: Literal["1K", "2K", "4K"] = Field(default="2K")
-    image_size_imagen: Literal["1K", "2K"] = Field(default="2K")
     image_size_alibaba: str = "1664*928"
     image_size_openai: Literal["1024x1024", "1536x1024", "1024x1536", "auto"] = "1536x1024"
 

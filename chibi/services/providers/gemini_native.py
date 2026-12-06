@@ -31,8 +31,6 @@ from google.genai.types import (
     GenerateContentConfig,
     GenerateContentResponse,
     GenerateContentResponseUsageMetadata,
-    GenerateImagesConfig,
-    GenerateImagesResponse,
     HttpOptions,
     Image,
     ImageConfig,
@@ -253,7 +251,7 @@ class Gemini(RestApiFriendlyProvider):
     ]
 
     default_model = "models/gemini-3.8-flash"
-    default_image_model = "models/imagen-4.0-fast-generate-001"
+    default_image_model = "models/gemini-nano-banana-2.1"
     default_tts_voice = "Kore"
     default_tts_model = "models/gemini-3.5-transcribe"
     default_stt_model = "models/gemini-3.8-flash"
@@ -1084,31 +1082,6 @@ class Gemini(RestApiFriendlyProvider):
         response_images: list[Image | None] = [part.as_image() for part in response.parts if part]
         return [image for image in response_images if image]
 
-    async def _generate_image_by_imagen(
-        self,
-        prompt: str,
-        model: str,
-    ) -> list[Image]:
-        if "preview" in model or "fast" in model:
-            image_size = None
-        else:
-            image_size = gpt_settings.image_size_imagen
-
-        generation_config = GenerateImagesConfig(
-            aspect_ratio=gpt_settings.image_aspect_ratio,
-            number_of_images=gpt_settings.image_n_choices,
-            image_size=image_size,
-        )
-        async with Client(api_key=gpt_settings.gemini_key, http_options=self.client_http_options).aio as client:
-            response: GenerateImagesResponse = await client.models.generate_images(
-                model=model,
-                prompt=prompt,
-                config=generation_config,
-            )
-            images_in_response = response.images
-
-            return [image for image in images_in_response if image]
-
     async def moderate_command(self, cmd: str, model: str | None = None) -> ModeratorsAnswer:
         moderator_model = model or self.default_moderation_model or self.default_model
 
@@ -1163,24 +1136,14 @@ class Gemini(RestApiFriendlyProvider):
         Returns:
             List of BytesIO objects with image data.
 
-        Raises:
-            ServiceResponseError: When reference images are provided for an
-                ``imagen-*`` model, which does not accept image input.
+        Returns:
+            List of BytesIO objects with image data.
         """
         selected_model = model or self.default_image_model
 
-        if "imagen-" in selected_model:
-            if images:
-                raise ServiceResponseError(
-                    provider=self.name,
-                    model=selected_model,
-                    detail="imagen models do not support image input; select a Nano Banana image model instead",
-                )
-            generated_images = await self._generate_image_by_imagen(prompt=prompt, model=selected_model)
-        else:
-            generated_images = await self._generate_image_via_content_creation_model(
-                prompt=prompt, model=selected_model, images=images, image_params=image_params
-            )
+        generated_images = await self._generate_image_via_content_creation_model(
+            prompt=prompt, model=selected_model, images=images, image_params=image_params
+        )
 
         return [BytesIO(image.image_bytes) for image in generated_images if image.image_bytes]
 
@@ -1197,11 +1160,9 @@ class Gemini(RestApiFriendlyProvider):
 
         Returns:
             True for Nano Banana content-creation image models, False for
-            ``imagen-*`` models and everything else.
+            everything else.
         """
         name = model.removeprefix("models/")
-        if name.startswith("imagen-"):
-            return False
         return "image" in name
 
     def get_model_display_name(self, model_name: str) -> str:
@@ -1215,10 +1176,6 @@ class Gemini(RestApiFriendlyProvider):
                 if k in model_name:
                     display_name = model_name.replace(k, v)
                     return super().get_model_display_name(model_name=display_name)
-
-        if "imagen" in model_name:
-            display_name = model_name.removeprefix("models/").rsplit("-generate-", 1)[0].replace("-", " ").title()
-            return super().get_model_display_name(model_name=display_name)
 
         return super().get_model_display_name(model_name=model_name[7:])
 
