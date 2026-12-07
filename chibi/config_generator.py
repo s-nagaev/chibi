@@ -407,8 +407,8 @@ IMAGE_SIZE_ALIBABA=1664*928
 # 11. CONVERSATION SETTINGS
 # ============================================================================
 
-# Maximum age of conversation history in minutes before cleanup (default: 360)
-MAX_CONVERSATION_AGE_MINUTES=360
+# Maximum age of conversation history in minutes before cleanup (default: 0 = keep forever)
+MAX_CONVERSATION_AGE_MINUTES=0
 
 # Automatically summarize and retry once when a provider reports context overflow.
 # This reactive safety net complements the proactive MAX_HISTORY_TOKENS threshold. (default: true)

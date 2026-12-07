@@ -14,7 +14,7 @@ from chibi.interfaces.interface import EditorContextProvider, UserInterface
 from chibi.models import AttachmentMeta
 from chibi.schemas.app import UsageSchema
 from chibi.services.events.thread_name_events import thread_name_tracker
-from chibi.services.user import save_thread_name
+from chibi.services.user import purge_thread, save_thread_name
 
 MAX_THREAD_NAME_LENGTH = 128
 
@@ -397,5 +397,14 @@ class StdioInterface(AttachmentDeliveryMixin, UserInterface, EditorContextProvid
         return True
 
     async def delete_thread(self) -> bool:
-        """Reject deletion of IDE threads."""
-        raise NotImplementedError("IDE threads are allocated by the client")
+        """Purge the current IDE thread from backend storage.
+
+        IDE threads have no external topic to delete, so deletion only clears
+        the stored messages and every per-thread setting; dropping the client
+        side state stays the client's responsibility.
+
+        Returns:
+            True once the thread is purged from storage.
+        """
+        await purge_thread(storage_id=self.storage_id, thread_id=self.thread_id)
+        return True
