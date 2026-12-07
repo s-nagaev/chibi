@@ -6,6 +6,7 @@ from redis.asyncio import Redis, from_url
 from redis.exceptions import ConnectionError, TimeoutError
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
+from chibi.config import gpt_settings
 from chibi.models import Message, User
 from chibi.storage.abstract import Database
 
@@ -36,6 +37,36 @@ class RedisStorage(Database):
         # redis-py 8.x negotiates RESP3 by default; protocol=2 keeps the RESP2
         # behavior of redis-py 7.x that the rest of the stack expects.
         self.redis = await from_url(redis_dsn, protocol=2)
+        try:
+            await self._persist_message_keys()
+        except Exception:
+            logger.warning("Message-key persist sweep failed; it will be retried on the next start.")
+
+    async def _persist_message_keys(self) -> None:
+        """Remove expirations from stored messages when messages are kept forever.
+
+        A startup migration for deployments switching from a finite
+        ``MAX_CONVERSATION_AGE_MINUTES`` to ``0``: without it, messages written
+        under the previous finite value keep their Redis expiration and would
+        silently disappear. Scans ``user:*:message:*`` and calls ``PERSIST`` on
+        every key whose PTTL is positive; non-message keys and keys without an
+        expiration are left alone. Idempotent: on a steady state nothing is
+        persisted and the sweep costs one empty scan.
+        """
+        if gpt_settings.messages_ttl != 0:
+            return
+        persisted = 0
+        cursor: int = 0
+        while True:
+            cursor, keys = await self.redis.scan(cursor=cursor, match="user:*:message:*", count=100)
+            for key in keys:
+                if await self.redis.pttl(key) > 0:
+                    await self.redis.persist(key)
+                    persisted += 1
+            if cursor == 0:
+                break
+        if persisted:
+            logger.info("Persisted {} stored message keys: messages are configured to be kept forever.", persisted)
 
     def _combine_redis_dsn(self, base_dsn: str, password: str | None) -> str:
         if not password:
