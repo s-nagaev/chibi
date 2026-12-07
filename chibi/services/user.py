@@ -2861,16 +2861,30 @@ async def save_thread_name(db: Database, storage_id: int, thread_id: int, name: 
 
 
 @inject_database
-async def delete_thread_from_map(db: Database, storage_id: int, thread_id: int) -> None:
-    """Delete a thread mapping from the user's saved thread names.
+async def purge_thread(db: Database, storage_id: int, thread_id: int) -> None:
+    """Delete a thread entirely: its messages and every per-thread setting.
+
+    The single teardown primitive shared by the ``/drop_thread`` command and
+    the stdio ``delete_thread`` interface. Message removal goes through the
+    same ``drop_messages`` primitive (and thread-usage cleanup) as
+    ``reset_chat_history``; on top of that, every per-thread settings mapping
+    is cleared, so no orphaned entries survive the deletion. This matters
+    especially when messages are stored without an expiration, where leftover
+    per-thread settings would point at a thread that no longer exists.
 
     Args:
-        db: The database instance.
+        db: The database instance (injected).
         storage_id: The storage ID (user_id for private, chat_id for groups).
-        thread_id: The ID of the thread to delete.
+        thread_id: The ID of the thread to purge.
     """
+    await reset_chat_history.__wrapped__(db, storage_id=storage_id, thread_id=thread_id)
     user = await db.get_or_create_user(user_id=storage_id)
-    user.thread_names.pop(thread_id)
+    user.thread_names.pop(thread_id, None)
+    user.thread_notes.pop(thread_id, None)
+    user.thread_working_dirs.pop(thread_id, None)
+    user.thread_selected_llm.pop(thread_id, None)
+    user.thread_selected_image_model.pop(thread_id, None)
+    user.thread_selected_video_model.pop(thread_id, None)
     await db.save_user(user)
 
 
