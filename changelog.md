@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - **`/new_thread_with_current_context` is renamed to `/fork_thread`.** The old command name keeps working as a hidden alias (accepted by both the Telegram bot and the IDE transport) but is no longer advertised in command lists, help or docs.
+- **`/drop_thread` without a thread id answers with a warning.** Instead of a confusing failure the command explains that a thread id is required and changes nothing.
+
+### Added
+- **`/reset` and `/drop_thread` ask for confirmation before deleting anything.** Both destructive commands now go through an explicit confirm step: the bot asks first, and the deletion happens only after the user confirms.
+- **Deleting a thread clears its vector data too.** The new `delete_thread_data` backend removes a thread's Chroma collections (both internal and external) together with its messages, so nothing is left behind after `/drop_thread`.
 
 ### Added
 - **Subagents can use media, vision and analysis tools.** A delegated subagent receives a detached identity-only interface injected into the tool layer only, so `analyze_image`, `ocr_pdf`, `read_telegram_file`, `get_file_info`, `generate_image`, `generate_video`, the music tools and `search_in_conversation_history` work inside `delegate_task`. Nothing is ever sent to the user from a subagent: generated media is persisted under the parent thread's media storage, the tool result carries the saved file path with `delivered: false`, and the delegation result reports the files in an `attachments` list so the parent model can deliver them with its own send tools. `text_to_speech` and the `send_*` tools remain parent-only, background delivery is structurally impossible for subagent calls, and the terminal-tool offering, turn-end validation and streaming seams are unchanged.
