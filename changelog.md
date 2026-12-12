@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **`/new_thread_with_current_context` is renamed to `/fork_thread`.** The old command name keeps working as a hidden alias (accepted by both the Telegram bot and the IDE transport) but is no longer advertised in command lists, help or docs.
+
 ### Added
 - **Subagents can use media, vision and analysis tools.** A delegated subagent receives a detached identity-only interface injected into the tool layer only, so `analyze_image`, `ocr_pdf`, `read_telegram_file`, `get_file_info`, `generate_image`, `generate_video`, the music tools and `search_in_conversation_history` work inside `delegate_task`. Nothing is ever sent to the user from a subagent: generated media is persisted under the parent thread's media storage, the tool result carries the saved file path with `delivered: false`, and the delegation result reports the files in an `attachments` list so the parent model can deliver them with its own send tools. `text_to_speech` and the `send_*` tools remain parent-only, background delivery is structurally impossible for subagent calls, and the terminal-tool offering, turn-end validation and streaming seams are unchanged.
 - **MiniMax image generation accepts explicit pixel sizes.** A per-call `resolution` of `WIDTHxHEIGHT` (each side 512 to 2048 in steps of 8) is sent as `width` and `height` with `aspect_ratio` omitted, because the API gives aspect_ratio priority when both parameters are present. The aspect-ratio enum and the global default aspect keep working as before.
