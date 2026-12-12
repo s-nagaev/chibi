@@ -50,6 +50,7 @@ from chibi.services.providers import RegisteredProviders
 from chibi.services.providers.tools.topic import RenameThreadTool
 from chibi.services.scheduler import ChibiScheduler, register_retention_cleanup_job
 from chibi.services.task_manager import task_manager
+from chibi.services.user import get_thread_name
 from chibi.storage.files.telegram_storage import TelegramFileStorage
 from chibi.utils.app import log_application_settings, run_heartbeat
 from chibi.utils.encoding import reconfigure_stream_utf8
@@ -92,6 +93,29 @@ async def _shutdown_scheduler_and_tasks(application: Application) -> None:
     await task_manager.shutdown()
 
 
+
+async def _clear_pending_confirmation(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Cancel a pending destructive-action confirmation on any other command.
+
+    Registered as a group -1 handler for every command update, so it runs
+    before the actual command handlers. The two confirmation commands are
+    excluded: they must see the pending state intact to consume it. Plain
+    (non-command) messages are cancelled by the ``prompt`` handler instead.
+
+    Args:
+        update: The incoming Telegram update.
+        context: The update context.
+    """
+    telegram_message = get_telegram_message(update=update)
+    if telegram_message and telegram_message.text:
+        command = telegram_message.text.split()[0].split("@")[0].lower()
+        if command in ("/reset_confirm", "/drop_thread_confirm"):
+            return None
+    if current_user_action(context=context) in (UserAction.CONFIRM_RESET, UserAction.CONFIRM_DROP_THREAD):
+        set_user_action(context=context, action=UserAction.NONE)
+    return None
+
+
 base_commands = [
     BotCommand(command="help", description="Show this help message"),
     BotCommand(
@@ -116,7 +140,7 @@ public_mode_commands = [
 thread_commands = [
     BotCommand(command="new_thread", description="Create a new topic/thread with a clean LLM context"),
     BotCommand(
-        command="new_thread_with_current_context",
+        command="fork_thread",
         description="Create a new topic/thread and clone current LLM context to it.",
     ),
     BotCommand(command="drop_thread", description="Delete current thread"),
@@ -146,6 +170,36 @@ class ChibiBot:
 
     @check_user_allowance
     async def reset(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Ask the user to confirm the conversation reset.
+
+        Does not wipe anything immediately: the actual reset happens in
+        ``reset_confirm`` once the pending ``CONFIRM_RESET`` state is set.
+
+        Args:
+            update: The Telegram update containing the command.
+            context: The context for this update.
+        """
+        telegram_message = get_telegram_message(update=update)
+        set_user_action(context=context, action=UserAction.CONFIRM_RESET)
+        await telegram_message.reply_text(
+            "⚠️ This will delete your conversation context. "
+            "Confirm with /reset_confirm, or send any message to cancel."
+        )
+        return None
+
+    @check_user_allowance
+    async def reset_confirm(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Execute the pending conversation reset after /reset confirmation.
+
+        Args:
+            update: The Telegram update containing the command.
+            context: The context for this update.
+        """
+        telegram_message = get_telegram_message(update=update)
+        if current_user_action(context=context) != UserAction.CONFIRM_RESET:
+            await telegram_message.reply_text("Nothing to confirm.")
+            return None
+        set_user_action(context=context, action=UserAction.NONE)
         interface = TelegramInterface(update=update, context=context)
         task_manager.run_task(
             coro=handle_reset(interface=interface),
@@ -166,6 +220,10 @@ class ChibiBot:
     async def drop_thread(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Command handler for dropping the current thread.
 
+        Without a ``confirm`` argument, sets a pending ``CONFIRM_DROP_THREAD``
+        state and asks the user to confirm with ``/drop_thread_confirm``.
+        The legacy ``/drop_thread confirm`` form drops the thread immediately.
+
         Args:
             update: The Telegram update containing the command.
             context: The context for this update.
@@ -173,8 +231,40 @@ class ChibiBot:
         telegram_message = get_telegram_message(update=update)
         args = telegram_message.text.split()[1:] if telegram_message and telegram_message.text else []
         interface = TelegramInterface(update=update, context=context)
+
+        if not args or "confirm" not in args:
+            set_user_action(context=context, action=UserAction.CONFIRM_DROP_THREAD)
+            thread_name = await get_thread_name(storage_id=interface.storage_id, thread_id=interface.thread_id)
+            display_name = thread_name if thread_name else str(interface.thread_id)
+            await telegram_message.reply_text(
+                f"⚠️ Delete the current thread '{display_name}'? "
+                "Confirm with /drop_thread_confirm, or send any message to cancel."
+            )
+            return None
+
         task_manager.run_task(
             coro=handle_drop_thread(interface=interface, args=args),
+            user_id=interface.storage_id,
+            thread_id=interface.thread_id,
+        )
+        return None
+
+    @check_user_allowance
+    async def drop_thread_confirm(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Execute the pending thread deletion after /drop_thread confirmation.
+
+        Args:
+            update: The Telegram update containing the command.
+            context: The context for this update.
+        """
+        telegram_message = get_telegram_message(update=update)
+        if current_user_action(context=context) != UserAction.CONFIRM_DROP_THREAD:
+            await telegram_message.reply_text("Nothing to confirm.")
+            return None
+        set_user_action(context=context, action=UserAction.NONE)
+        interface = TelegramInterface(update=update, context=context)
+        task_manager.run_task(
+            coro=handle_drop_thread(interface=interface, confirmed=True),
             user_id=interface.storage_id,
             thread_id=interface.thread_id,
         )
@@ -324,6 +414,11 @@ class ChibiBot:
         telegram_chat = get_telegram_chat(update=update)
         telegram_message = get_telegram_message(update=update)
         interface = TelegramInterface(update=update, context=context)
+
+        # Any non-command message cancels a pending destructive-action
+        # confirmation ("send any message to cancel").
+        if current_user_action(context=context) in (UserAction.CONFIRM_RESET, UserAction.CONFIRM_DROP_THREAD):
+            set_user_action(context=context, action=UserAction.NONE)
 
         if telegram_message.voice:
             task_manager.run_task(
@@ -823,13 +918,23 @@ class ChibiBot:
         if gpt_settings.public_mode:
             app.add_handler(CommandHandler("set_api_key", self.show_api_key_set_menu))
 
+        # Group -1 guard: any command other than the confirmation ones
+        # cancels a pending destructive-action confirmation.
+        app.add_handler(
+            MessageHandler(filters.COMMAND & filters.UpdateType.MESSAGE, _clear_pending_confirmation), group=-1
+        )
+
         app.add_handler(CommandHandler("new_thread", self.new_thread))
-        app.add_handler(CommandHandler("new_thread_with_current_context", self.clone_thread))
+        app.add_handler(
+            CommandHandler(["fork_thread", "new_thread_with_current_context"], self.clone_thread)
+        )
         app.add_handler(CommandHandler("drop_thread", self.drop_thread))
+        app.add_handler(CommandHandler("drop_thread_confirm", self.drop_thread_confirm))
 
         app.add_handler(CommandHandler("ask", self.ask))
         app.add_handler(CommandHandler("help", self.help))
         app.add_handler(CommandHandler("reset", self.reset))
+        app.add_handler(CommandHandler("reset_confirm", self.reset_confirm))
         app.add_handler(CommandHandler("stop", self.stop))
         app.add_handler(CommandHandler("start", self.help))
 

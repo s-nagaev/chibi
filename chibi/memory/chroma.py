@@ -470,6 +470,38 @@ class InternalChromaLongConversationMemory(LongConversationMemory):
                 logger.exception(f"Failed to clean up collection {collection.name}")
                 continue
 
+    async def delete_thread(self, user_id: int, thread_id: int = 0) -> None:
+        """Delete all archived records of a thread from ChromaDB.
+
+        A non-zero ``thread_id`` is required: the whole per-thread collection
+        is removed. Calling with ``thread_id == 0`` is a no-op — a warning is
+        logged and nothing is deleted. A missing collection is treated as
+        nothing to delete.
+
+        Args:
+            user_id: The user ID.
+            thread_id: Thread ID (required; 0 is a no-op).
+        """
+        if not thread_id:
+            logger.warning(f"Thread deletion skipped: no thread_id provided (user_id={user_id})")
+            return None
+        collection_name = self._get_collection_name(user_id=user_id, thread_id=thread_id)
+        try:
+            await asyncio.to_thread(self._client.get_collection, name=collection_name)
+        except (ChromaError, ValueError):
+            logger.info(f"ChromaDB collection '{collection_name}' not found, nothing to delete")
+            self._archive_state.pop((user_id, thread_id), None)
+            return None
+
+        try:
+            await asyncio.to_thread(self._client.delete_collection, name=collection_name)
+            logger.info(f"Deleted archived data of thread {thread_id} from ChromaDB collection '{collection_name}'")
+        except ChromaError:
+            logger.exception(f"Failed to delete thread {thread_id} data from ChromaDB collection '{collection_name}'")
+            return None
+
+        self._archive_state.pop((user_id, thread_id), None)
+
 
 class ExternalChromaLongConversationMemory(LongConversationMemory):
     """ChromaDB implementation using AsyncHttpClient (asynchronous).
@@ -854,6 +886,39 @@ class ExternalChromaLongConversationMemory(LongConversationMemory):
             except ChromaError:
                 logger.exception(f"Failed to clean up collection {collection.name}")
                 continue
+
+    async def delete_thread(self, user_id: int, thread_id: int = 0) -> None:
+        """Delete all archived records of a thread from ChromaDB.
+
+        A non-zero ``thread_id`` is required: the whole per-thread collection
+        is removed. Calling with ``thread_id == 0`` is a no-op — a warning is
+        logged and nothing is deleted. A missing collection is treated as
+        nothing to delete.
+
+        Args:
+            user_id: The user ID.
+            thread_id: Thread ID (required; 0 is a no-op).
+        """
+        if not thread_id:
+            logger.warning(f"Thread deletion skipped: no thread_id provided (user_id={user_id})")
+            return None
+        client = await self._get_client()
+        collection_name = self._get_collection_name(user_id=user_id, thread_id=thread_id)
+        try:
+            await client.get_collection(name=collection_name)
+        except (ChromaError, ValueError):
+            logger.info(f"ChromaDB collection '{collection_name}' not found, nothing to delete")
+            self._archive_state.pop((user_id, thread_id), None)
+            return None
+
+        try:
+            await client.delete_collection(name=collection_name)
+            logger.info(f"Deleted archived data of thread {thread_id} from ChromaDB collection '{collection_name}'")
+        except ChromaError:
+            logger.exception(f"Failed to delete thread {thread_id} data from ChromaDB collection '{collection_name}'")
+            return None
+
+        self._archive_state.pop((user_id, thread_id), None)
 
 
 @register_embedding_function

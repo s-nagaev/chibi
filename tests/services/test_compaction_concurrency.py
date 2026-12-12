@@ -598,7 +598,7 @@ async def test_ide_thread_clone_invalidates_the_cached_prompt_size(
     interface = SimpleNamespace(thread_id=555)
     responses: list[str] = []
 
-    await runner._handle_new_thread_with_current_context(cast(Any, interface), "7 cloned-thread", responses)
+    await runner._handle_fork_thread(cast(Any, interface), "7 cloned-thread", responses)
 
     assert store.get(user_id=IDE_STORAGE_ID, thread_id=555) is None
     assert len(responses) == 1

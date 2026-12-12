@@ -346,7 +346,7 @@ Ajanın terminal komutlarında kullanılan ve modele mevcut CWD olarak bildirile
 - **Çözümleme sırası:** thread geçersiz kılması → eski kullanıcı düzeyi dizin → `WORKING_DIR` ayarı.
 - **Yol normalleştirme:** ayarladığınız değerler kaydedilirken mutlak yollara genişletilir (`~/x`, `/abs/x` olur); dokunulmayan varsayılanlar ham biçimlerini korur.
 - Bir thread içinde oluşturulan **alt ajanlar** o thread'in çalışma dizinini paylaşır; aynı etkin yol, sistem promptlarına ve araç çağrılarına eklenir.
-- Geçersiz kılmalar **thread klonlamasında korunur**: `/new_thread_with_current_context`, çalışma dizinini iletiler ve model tercihleriyle birlikte taşır.
+- Geçersiz kılmalar **thread klonlamasında korunur**: `/fork_thread`, çalışma dizinini iletiler ve model tercihleriyle birlikte taşır.
 
 ---
 
