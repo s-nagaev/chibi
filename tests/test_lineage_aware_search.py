@@ -352,7 +352,7 @@ class TestInternalExpansion:
         await seed(archive, USER_ID, thread_id=20, messages=[(300, CHILD_NOTE)])
 
         expansion_spy = AsyncMock(wraps=archive._expand_hit_context)
-        archive._expand_hit_context = expansion_spy  # type: ignore[method-assign]
+        archive._expand_hit_context = expansion_spy
 
         results = await archive.search(
             user_id=USER_ID,
@@ -505,7 +505,7 @@ class TestInternalGlobalFallback:
         await archive._get_or_create_collection(user_id=USER_ID, thread_id=10)
 
         list_spy = AsyncMock(wraps=archive._list_other_user_collections)
-        archive._list_other_user_collections = list_spy  # type: ignore[method-assign]
+        archive._list_other_user_collections = list_spy
 
         # n_results=2 with only one chain hit forces the fallback to run.
         await archive.search(
@@ -530,7 +530,7 @@ class TestInternalGlobalFallback:
         await seed(archive, USER_ID, thread_id=10, messages=[(100, PARENT_BEFORE_FORK)])
 
         list_spy = AsyncMock(wraps=archive._list_other_user_collections)
-        archive._list_other_user_collections = list_spy  # type: ignore[method-assign]
+        archive._list_other_user_collections = list_spy
 
         results = await archive.search(
             user_id=USER_ID,
@@ -660,7 +660,7 @@ class TestExternalBackendScopeSearch:
             self.query_result("100", PARENT_BEFORE_FORK, 100),  # bounded pass
         ]
 
-        external_memory._get_or_create_collection = AsyncMock(return_value=current_collection)  # type: ignore[method-assign]
+        external_memory._get_or_create_collection = AsyncMock(return_value=current_collection)
         external_memory._client.get_collection = AsyncMock(return_value=parent_collection)
 
         results = await external_memory.search(
@@ -691,7 +691,7 @@ class TestExternalBackendScopeSearch:
         parent_collection = AsyncMock()
         parent_collection.query.return_value = self.query_result("100", PARENT_BEFORE_FORK, 100)
 
-        external_memory._get_or_create_collection = AsyncMock(return_value=current_collection)  # type: ignore[method-assign]
+        external_memory._get_or_create_collection = AsyncMock(return_value=current_collection)
         external_memory._client.get_collection = AsyncMock(return_value=parent_collection)
 
         await external_memory.search(
@@ -717,7 +717,7 @@ class TestExternalBackendScopeSearch:
 
         current_collection = AsyncMock()
         current_collection.query.return_value = self.query_result("300", CHILD_NOTE, 300)
-        external_memory._get_or_create_collection = AsyncMock(return_value=current_collection)  # type: ignore[method-assign]
+        external_memory._get_or_create_collection = AsyncMock(return_value=current_collection)
         external_memory._client.get_collection = get_collection
         # Enough results from the current collection: the fallback must not run.
         external_memory._client.list_collections = AsyncMock(return_value=[])
@@ -742,7 +742,7 @@ class TestExternalBackendScopeSearch:
         fallback_collection = AsyncMock()
         fallback_collection.query.return_value = self.query_result("400", FALLBACK_HIT, 400)
 
-        external_memory._get_or_create_collection = AsyncMock(return_value=current_collection)  # type: ignore[method-assign]
+        external_memory._get_or_create_collection = AsyncMock(return_value=current_collection)
 
         async def get_collection(name: str, **kwargs: Any) -> Any:
             if name == collection_name(USER_ID, 30):

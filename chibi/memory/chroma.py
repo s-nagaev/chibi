@@ -557,18 +557,11 @@ class InternalChromaLongConversationMemory(LongConversationMemory):
 
         for scope in scopes:
             searched.add(scope.collection)
-            if scope.collection == current_name:
-                try:
-                    collection = await self._get_or_create_collection(user_id=user_id, thread_id=thread_id)
-                except ChromaCollectionError:
-                    logger.exception(f"Failed to open collection {current_name}")
-                    continue
-            else:
-                existing = await self._get_collection_if_exists(collection_name=scope.collection)
-                if existing is None:
-                    # A missing ancestor collection is skipped silently.
-                    continue
-                collection = existing
+            collection = await self._open_scope_collection(
+                user_id=user_id, thread_id=thread_id, scope=scope, current_name=current_name
+            )
+            if collection is None:
+                continue
             scope_hits = await self._query_scope(
                 collection=collection, query=query, n_results=n_results, boundary=scope.boundary
             )
@@ -581,17 +574,96 @@ class InternalChromaLongConversationMemory(LongConversationMemory):
         # Global fallback: the whole lineage chain came up short, so search
         # every other thread collection of this user without a boundary.
         if len(ranked) < n_results:
-            for name in await self._list_other_user_collections(user_id=user_id, exclude=searched):
-                existing = await self._get_collection_if_exists(collection_name=name)
-                if existing is None:
-                    continue
-                collection = existing
-                fallback_hits = await self._query_scope(
-                    collection=collection, query=query, n_results=n_results, boundary=None
-                )
-                candidates.extend((distance, chroma_id, result, name) for distance, chroma_id, result in fallback_hits)
+            candidates = await self._run_global_fallback(
+                user_id=user_id, query=query, n_results=n_results, searched=searched, candidates=candidates
+            )
             ranked = _rank_hits(candidates, n_results)
 
+        return await self._expand_ranked_hits(
+            user_id=user_id, thread_id=thread_id, current_name=current_name, ranked=ranked
+        )
+
+    async def _open_scope_collection(
+        self,
+        user_id: int,
+        thread_id: int,
+        scope: SearchScope,
+        current_name: str,
+    ) -> Collection | None:
+        """Open the collection of one search scope, or None to skip the scope.
+
+        The current thread's collection is created on demand; a missing
+        ancestor collection is skipped silently.
+
+        Args:
+            user_id: The user ID.
+            thread_id: The current thread ID.
+            scope: The scope whose collection should be opened.
+            current_name: The current thread's collection name.
+
+        Returns:
+            The open collection, or None when the scope must be skipped.
+        """
+        if scope.collection == current_name:
+            try:
+                return await self._get_or_create_collection(user_id=user_id, thread_id=thread_id)
+            except ChromaCollectionError:
+                logger.exception(f"Failed to open collection {current_name}")
+                return None
+        return await self._get_collection_if_exists(collection_name=scope.collection)
+
+    async def _run_global_fallback(
+        self,
+        user_id: int,
+        query: str,
+        n_results: int,
+        searched: set[str],
+        candidates: list[tuple[float, str, MemorySearchResult, str]],
+    ) -> list[tuple[float, str, MemorySearchResult, str]]:
+        """Query every other thread collection of the user without a boundary.
+
+        Args:
+            user_id: The user ID.
+            query: Search query string.
+            n_results: Maximum number of hits per collection.
+            searched: Collection names already covered by the scope chain.
+            candidates: Accumulated hits to append the fallback hits to.
+
+        Returns:
+            The candidates list extended with the fallback hits.
+        """
+        for name in await self._list_other_user_collections(user_id=user_id, exclude=searched):
+            existing = await self._get_collection_if_exists(collection_name=name)
+            if existing is None:
+                continue
+            fallback_hits = await self._query_scope(
+                collection=existing, query=query, n_results=n_results, boundary=None
+            )
+            candidates.extend((distance, chroma_id, result, name) for distance, chroma_id, result in fallback_hits)
+        return candidates
+
+    async def _expand_ranked_hits(
+        self,
+        user_id: int,
+        thread_id: int,
+        current_name: str,
+        ranked: list[tuple[float, str, MemorySearchResult, str]],
+    ) -> list[MemorySearchResult]:
+        """Expand the current thread's hits with batch context and deduplicate.
+
+        Batch expansion is applied only to hits from the current thread's
+        collection; every other hit is returned as stored. A message id seen
+        once drops every later copy.
+
+        Args:
+            user_id: The user ID.
+            thread_id: The current thread ID.
+            current_name: The current thread's collection name.
+            ranked: Ranked ``(distance, chroma_id, result, collection)`` tuples.
+
+        Returns:
+            Merged, deduplicated search results.
+        """
         results: list[MemorySearchResult] = []
         seen_ids: set[str] = set()
         for _, _, hit, collection_name in ranked:
@@ -1176,18 +1248,11 @@ class ExternalChromaLongConversationMemory(LongConversationMemory):
 
         for scope in scopes:
             searched.add(scope.collection)
-            if scope.collection == current_name:
-                try:
-                    collection = await self._get_or_create_collection(user_id=user_id, thread_id=thread_id)
-                except ChromaCollectionError:
-                    logger.exception(f"Failed to open collection {current_name}")
-                    continue
-            else:
-                existing = await self._get_collection_if_exists(collection_name=scope.collection)
-                if existing is None:
-                    # A missing ancestor collection is skipped silently.
-                    continue
-                collection = existing
+            collection = await self._open_scope_collection(
+                user_id=user_id, thread_id=thread_id, scope=scope, current_name=current_name
+            )
+            if collection is None:
+                continue
             scope_hits = await self._query_scope(
                 collection=collection, query=query, n_results=n_results, boundary=scope.boundary
             )
@@ -1200,17 +1265,96 @@ class ExternalChromaLongConversationMemory(LongConversationMemory):
         # Global fallback: the whole lineage chain came up short, so search
         # every other thread collection of this user without a boundary.
         if len(ranked) < n_results:
-            for name in await self._list_other_user_collections(user_id=user_id, exclude=searched):
-                existing = await self._get_collection_if_exists(collection_name=name)
-                if existing is None:
-                    continue
-                collection = existing
-                fallback_hits = await self._query_scope(
-                    collection=collection, query=query, n_results=n_results, boundary=None
-                )
-                candidates.extend((distance, chroma_id, result, name) for distance, chroma_id, result in fallback_hits)
+            candidates = await self._run_global_fallback(
+                user_id=user_id, query=query, n_results=n_results, searched=searched, candidates=candidates
+            )
             ranked = _rank_hits(candidates, n_results)
 
+        return await self._expand_ranked_hits(
+            user_id=user_id, thread_id=thread_id, current_name=current_name, ranked=ranked
+        )
+
+    async def _open_scope_collection(
+        self,
+        user_id: int,
+        thread_id: int,
+        scope: SearchScope,
+        current_name: str,
+    ) -> AsyncCollection | None:
+        """Open the collection of one search scope, or None to skip the scope.
+
+        The current thread's collection is created on demand; a missing
+        ancestor collection is skipped silently.
+
+        Args:
+            user_id: The user ID.
+            thread_id: The current thread ID.
+            scope: The scope whose collection should be opened.
+            current_name: The current thread's collection name.
+
+        Returns:
+            The open collection, or None when the scope must be skipped.
+        """
+        if scope.collection == current_name:
+            try:
+                return await self._get_or_create_collection(user_id=user_id, thread_id=thread_id)
+            except ChromaCollectionError:
+                logger.exception(f"Failed to open collection {current_name}")
+                return None
+        return await self._get_collection_if_exists(collection_name=scope.collection)
+
+    async def _run_global_fallback(
+        self,
+        user_id: int,
+        query: str,
+        n_results: int,
+        searched: set[str],
+        candidates: list[tuple[float, str, MemorySearchResult, str]],
+    ) -> list[tuple[float, str, MemorySearchResult, str]]:
+        """Query every other thread collection of the user without a boundary.
+
+        Args:
+            user_id: The user ID.
+            query: Search query string.
+            n_results: Maximum number of hits per collection.
+            searched: Collection names already covered by the scope chain.
+            candidates: Accumulated hits to append the fallback hits to.
+
+        Returns:
+            The candidates list extended with the fallback hits.
+        """
+        for name in await self._list_other_user_collections(user_id=user_id, exclude=searched):
+            existing = await self._get_collection_if_exists(collection_name=name)
+            if existing is None:
+                continue
+            fallback_hits = await self._query_scope(
+                collection=existing, query=query, n_results=n_results, boundary=None
+            )
+            candidates.extend((distance, chroma_id, result, name) for distance, chroma_id, result in fallback_hits)
+        return candidates
+
+    async def _expand_ranked_hits(
+        self,
+        user_id: int,
+        thread_id: int,
+        current_name: str,
+        ranked: list[tuple[float, str, MemorySearchResult, str]],
+    ) -> list[MemorySearchResult]:
+        """Expand the current thread's hits with batch context and deduplicate.
+
+        Batch expansion is applied only to hits from the current thread's
+        collection; every other hit is returned as stored. A message id seen
+        once drops every later copy.
+
+        Args:
+            user_id: The user ID.
+            thread_id: The current thread ID.
+            current_name: The current thread's collection name.
+            ranked: Ranked ``(distance, chroma_id, result, collection)`` tuples.
+
+        Returns:
+            Merged, deduplicated search results.
+        """
         results: list[MemorySearchResult] = []
         seen_ids: set[str] = set()
         for _, _, hit, collection_name in ranked:
@@ -1666,6 +1810,67 @@ def create_memory() -> LongConversationMemory | None:
     return None
 
 
+def _message_is_archivable(message: Message) -> bool:
+    """Decide whether a stored message must reach the ChromaDB archive.
+
+    Only user and assistant turns are archived: tool traffic, private
+    hidden turns and synthetic seed rows are excluded. Compaction seeds are
+    re-inserted into the thread on every compaction event with fresh IDs,
+    and the archive metadata stores no message source, so archived seed
+    copies can neither be recognized nor deduped: they would pile up in the
+    permanent memory and shadow genuine hits in the top-1 read path. The
+    already-archived copies age out through the natural TTL. Fork clones are
+    copies of a parent thread's history that the fork reaches through
+    lineage instead of owning: archiving them would put identical content
+    in the parent's and the child's collections, doubling every hit and
+    shadowing genuine results. In both cases the row itself stays in the
+    primary storage.
+
+    Args:
+        message: The message that was just written to the primary storage.
+
+    Returns:
+        True when the message must be archived.
+    """
+    if message.role not in ("user", "assistant"):
+        return False
+    if any((message.tool_name, message.tool_calls, message.tool_call_id)):
+        return False
+    # Private CoT (ack_silently turns) is never archived: long-term
+    # memory is a render-time consumer, so hidden content must not be
+    # laundered into it.
+    if message.visibility == "hidden":
+        return False
+    if message.source == COMPACTION_SEED_SOURCE:
+        return False
+    return message.source != THREAD_FORK_CLONE_SOURCE
+
+
+def _archival_snippet(message: Message) -> str:
+    """Build the short snippet used for archival logging and ACK filtering.
+
+    A user turn may carry a JSON payload; the ``prompt`` field (when present)
+    is the human-readable part. A payload of type ``tool response`` yields an
+    empty snippet so the caller skips the archival entirely.
+
+    Args:
+        message: The archivable message.
+
+    Returns:
+        The snippet string; empty when the message must not be archived.
+    """
+    if message.role != "user":
+        return message.content[:50]
+    try:
+        content = json.loads(message.content)
+        if isinstance(content, dict) and content.get("type") == "tool response":
+            return ""
+
+        return (content.get("prompt", message.content) if isinstance(content, dict) else message.content)[:50]
+    except (json.JSONDecodeError, TypeError):
+        return str(message.content)[:50]
+
+
 def with_chroma_archival(long_conv_memory: LongConversationMemory | None) -> Callable:
     """Decorator: wrap a Database instance so that add_message also archives to ChromaDB.
 
@@ -1701,45 +1906,10 @@ def with_chroma_archival(long_conv_memory: LongConversationMemory | None) -> Cal
                 if cleaned != content:
                     message = message.model_copy(update={"content": cleaned})
             await original_add_message(user=user, message=message, ttl=ttl, thread_id=thread_id)
-            if message.role not in ("user", "assistant"):
-                return None
-            if any((message.tool_name, message.tool_calls, message.tool_call_id)):
-                return None
-            # Private CoT (ack_silently turns) is never archived: long-term
-            # memory is a render-time consumer, so hidden content must not be
-            # laundered into it. The row itself stays in the primary storage.
-            if message.visibility == "hidden":
-                return None
-            # Compaction seeds are re-inserted into the thread on every
-            # compaction event with fresh IDs, and the archive metadata
-            # stores no message source, so archived seed copies can neither
-            # be recognized nor deduped: they would pile up in the permanent
-            # memory and shadow genuine hits in the top-1 read path. The
-            # already-archived copies age out through the natural TTL. The
-            # row itself stays in the primary storage.
-            if message.source == COMPACTION_SEED_SOURCE:
-                return None
-            # Fork clones are copies of a parent thread's history that the
-            # fork reaches through lineage instead of owning: archiving them
-            # would put identical content in the parent's and the child's
-            # collections, doubling every hit and shadowing genuine results.
-            # The row itself stays in the primary storage.
-            if message.source == THREAD_FORK_CLONE_SOURCE:
+            if not _message_is_archivable(message):
                 return None
 
-            if message.role == "user":
-                try:
-                    content = json.loads(message.content)
-                    if isinstance(content, dict) and content.get("type") == "tool response":
-                        return None
-
-                    snippet = (
-                        content.get("prompt", message.content) if isinstance(content, dict) else message.content
-                    )[:50]
-                except (json.JSONDecodeError, TypeError):
-                    snippet = str(message.content)[:50]
-            else:
-                snippet = message.content[:50]
+            snippet = _archival_snippet(message)
             if is_pure_ack(snippet):
                 return None
             if not snippet:

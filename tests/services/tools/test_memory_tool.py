@@ -196,7 +196,8 @@ class TestSearchInConversationHistoryTool:
         return mock
 
     @pytest.mark.asyncio
-    async def test_function_returns_results(self, mock_memory, mock_interface, patched_db):
+    @pytest.mark.usefixtures("patched_db")
+    async def test_function_returns_results(self, mock_memory, mock_interface):
         """Test that search returns results."""
         with patch("chibi.services.providers.tools.memory.memory", mock_memory):
             result = await SearchInConversationHistoryTool.function(
@@ -214,7 +215,8 @@ class TestSearchInConversationHistoryTool:
             )
 
     @pytest.mark.asyncio
-    async def test_function_uses_default_limit(self, mock_memory, mock_interface, patched_db):
+    @pytest.mark.usefixtures("patched_db")
+    async def test_function_uses_default_limit(self, mock_memory, mock_interface):
         """Test that default limit is used when not specified."""
         with patch("chibi.services.providers.tools.memory.memory", mock_memory):
             from chibi.config import application_settings
@@ -259,7 +261,8 @@ class TestSearchInConversationHistoryTool:
             assert "user_id" in str(exc_info.value)
 
     @pytest.mark.asyncio
-    async def test_function_returns_empty_when_no_results(self, mock_interface, patched_db):
+    @pytest.mark.usefixtures("patched_db")
+    async def test_function_returns_empty_when_no_results(self, mock_interface):
         """Test that empty results are handled correctly."""
         mock_mem = MagicMock()
         mock_mem.search = AsyncMock(return_value=[])
@@ -310,9 +313,8 @@ class TestSearchScopeChain:
         return stub
 
     @pytest.mark.asyncio
-    async def test_thread_without_lineage_searches_its_own_collection_only(
-        self, recording_memory: MagicMock, patched_db: LocalStorage
-    ) -> None:
+    @pytest.mark.usefixtures("patched_db")
+    async def test_thread_without_lineage_searches_its_own_collection_only(self, recording_memory: MagicMock) -> None:
         """A thread that was never forked keeps the plain single-collection search."""
         with patch("chibi.services.providers.tools.memory.memory", recording_memory):
             await SearchInConversationHistoryTool.function(
@@ -323,9 +325,8 @@ class TestSearchScopeChain:
         assert recording_memory.search.await_args.kwargs["thread_id"] == 42
 
     @pytest.mark.asyncio
-    async def test_single_fork_yields_the_parent_collection_at_its_boundary(
-        self, recording_memory: MagicMock, patched_db: LocalStorage
-    ) -> None:
+    @pytest.mark.usefixtures("patched_db")
+    async def test_single_fork_yields_the_parent_collection_at_its_boundary(self, recording_memory: MagicMock) -> None:
         """One lineage record becomes one scope: parent collection plus boundary."""
         await set_thread_lineage(
             storage_id=USER_ID,
@@ -344,9 +345,8 @@ class TestSearchScopeChain:
         ]
 
     @pytest.mark.asyncio
-    async def test_multi_level_lineage_orders_ancestors_nearest_first(
-        self, recording_memory: MagicMock, patched_db: LocalStorage
-    ) -> None:
+    @pytest.mark.usefixtures("patched_db")
+    async def test_multi_level_lineage_orders_ancestors_nearest_first(self, recording_memory: MagicMock) -> None:
         """Every ancestor is walked, with its own descendant's boundary attached."""
         await set_thread_lineage(
             storage_id=USER_ID,
@@ -376,7 +376,8 @@ class TestSearchScopeChain:
         ]
 
     @pytest.mark.asyncio
-    async def test_lineage_cycle_is_walked_once(self, recording_memory: MagicMock, patched_db: LocalStorage) -> None:
+    @pytest.mark.usefixtures("patched_db")
+    async def test_lineage_cycle_is_walked_once(self, recording_memory: MagicMock) -> None:
         """A cycle in the lineage records terminates instead of looping forever."""
         await set_thread_lineage(
             storage_id=USER_ID, thread_id=FORKED_THREAD_ID, parent_thread_id=MIDDLE_THREAD_ID, boundary_message_id=5
@@ -393,9 +394,8 @@ class TestSearchScopeChain:
         assert _recorded_scope_chain(recording_memory) == [SearchScope(collection="user_501_thread_20", boundary=5)]
 
     @pytest.mark.asyncio
-    async def test_subagent_caller_thread_drives_the_chain(
-        self, recording_memory: MagicMock, patched_db: LocalStorage
-    ) -> None:
+    @pytest.mark.usefixtures("patched_db")
+    async def test_subagent_caller_thread_drives_the_chain(self, recording_memory: MagicMock) -> None:
         """Without an interface the injected caller thread still resolves the chain."""
         await set_thread_lineage(
             storage_id=USER_ID,
@@ -423,8 +423,9 @@ class TestSearchToolForkIntegration:
     """End-to-end over a real archive: a fork reaches its parent's pre-fork memory."""
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("patched_db")
     async def test_forked_thread_sees_parent_memory_up_to_the_fork_point(
-        self, embedded_memory: InternalChromaLongConversationMemory, patched_db: LocalStorage
+        self, embedded_memory: InternalChromaLongConversationMemory
     ) -> None:
         """The chain assembled by the tool filters the parent's post-fork messages out."""
         await embedded_memory.archive(
