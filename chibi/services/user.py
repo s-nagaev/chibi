@@ -18,7 +18,15 @@ from chibi.config import gpt_settings
 from chibi.constants import get_model_context_window
 from chibi.exceptions import ContextLengthExceededError, ModelNotAllowedError, NoProviderSelectedError
 from chibi.interfaces.interface import EditorContextProvider, UserInterface
-from chibi.models import COMPACTION_SEED_SOURCE, Message, SelectedModel, TelegramFileMeta, User
+from chibi.models import (
+    COMPACTION_SEED_SOURCE,
+    THREAD_FORK_CLONE_SOURCE,
+    Message,
+    SelectedModel,
+    TelegramFileMeta,
+    ThreadForkInfo,
+    User,
+)
 from chibi.schemas.app import ChatResponseSchema, ModelChangeSchema, UsageSchema, VideoResult, VisionResultSchema
 from chibi.services.context_counters import ContextDecisionCounters
 from chibi.services.context_measurement import estimate_messages_tokens, measure_request_size_with_provenance
@@ -2875,6 +2883,84 @@ async def delete_thread_from_map(db: Database, storage_id: int, thread_id: int) 
 
 
 @inject_database
+async def get_thread_lineage(db: Database, storage_id: int, thread_id: int) -> ThreadForkInfo | None:
+    """Return the fork lineage record of a thread, if any.
+
+    Args:
+        db: The database instance.
+        storage_id: The storage ID (user_id for private, chat_id for groups).
+        thread_id: The ID of the thread.
+
+    Returns:
+        The stored ThreadForkInfo for the thread, or None when the thread
+        was never forked from another thread.
+    """
+    user = await db.get_or_create_user(user_id=storage_id)
+    return user.thread_forks.get(thread_id)
+
+
+@inject_database
+async def set_thread_lineage(
+    db: Database,
+    storage_id: int,
+    thread_id: int,
+    parent_thread_id: int,
+    boundary_message_id: int,
+) -> ThreadForkInfo:
+    """Record (or overwrite) the fork lineage of a thread and persist it.
+
+    Args:
+        db: The database instance.
+        storage_id: The storage ID (user_id for private, chat_id for groups).
+        thread_id: The ID of the forked (child) thread.
+        parent_thread_id: The ID of the thread the child was forked from.
+        boundary_message_id: The maximum original parent message ID visible
+            to the child at the moment of forking.
+
+    Returns:
+        The stored ThreadForkInfo record.
+    """
+    user = await db.get_or_create_user(user_id=storage_id)
+    record = ThreadForkInfo(parent_thread_id=parent_thread_id, boundary_message_id=boundary_message_id)
+    user.thread_forks[thread_id] = record
+    await db.save_user(user)
+    return record
+
+
+@inject_database
+async def delete_thread_lineage(db: Database, storage_id: int, thread_id: int) -> None:
+    """Remove the fork lineage record of a thread, if present.
+
+    Args:
+        db: The database instance.
+        storage_id: The storage ID (user_id for private, chat_id for groups).
+        thread_id: The ID of the thread whose lineage record should be removed.
+    """
+    user = await db.get_or_create_user(user_id=storage_id)
+    if thread_id in user.thread_forks:
+        user.thread_forks.pop(thread_id)
+        await db.save_user(user)
+
+
+@inject_database
+async def get_thread_children(db: Database, storage_id: int, thread_id: int) -> list[int]:
+    """Return the IDs of threads forked from the given parent thread.
+
+    Args:
+        db: The database instance.
+        storage_id: The storage ID (user_id for private, chat_id for groups).
+        thread_id: The ID of the parent thread whose forks should be listed.
+
+    Returns:
+        Sorted IDs of the threads whose lineage records point at the parent.
+    """
+    user = await db.get_or_create_user(user_id=storage_id)
+    return sorted(
+        child_thread_id for child_thread_id, record in user.thread_forks.items() if record.parent_thread_id == thread_id
+    )
+
+
+@inject_database
 async def clone_thread_messages(
     db: Database,
     storage_id: int,
@@ -2883,6 +2969,14 @@ async def clone_thread_messages(
     name: str | None = None,
 ) -> int:
     """Clone messages and settings from an old thread to a new thread.
+
+    The clone is a fork in the memory sense: it inherits the source thread's
+    history but not a copy of its long-term memory. The boundary message id is
+    captured before the first write (the largest source message id visible
+    right now), the lineage is recorded on the destination thread, and every
+    clone is marked with ``THREAD_FORK_CLONE_SOURCE`` so the archival wrapper
+    keeps it out of the destination ChromaDB collection. The fork reaches the
+    parent's archive through its lineage instead.
 
     Args:
         db: The database instance.
@@ -2897,10 +2991,29 @@ async def clone_thread_messages(
     user = await db.get_or_create_user(user_id=storage_id)
     existing_messages = await db.get_conversation_messages(user=user, thread_id=old_thread_id)
 
+    # The fork boundary is the largest source message id visible in the parent
+    # thread at this instant, and it must be read BEFORE any clone is written:
+    # messages the parent receives later must stay invisible to this fork (and
+    # the clones themselves carry fresh ids that never belong to the parent).
+    boundary_message_id = max((message.id for message in existing_messages), default=0)
+
     for i, message in enumerate(existing_messages):
         cloned = deepcopy(message)
         cloned.id = time.time_ns() + i
+        cloned.source = THREAD_FORK_CLONE_SOURCE
         await db.add_message(user=user, message=cloned, thread_id=new_thread_id)
+
+    # Record the lineage so a lineage-aware search can reach the parent archive
+    # (up to the boundary) instead of the fork owning a frozen snapshot of it.
+    # The db is passed explicitly: a wrapped call would re-resolve the storage
+    # singleton instead of the injected backend.
+    await set_thread_lineage.__wrapped__(
+        db,
+        storage_id=storage_id,
+        thread_id=new_thread_id,
+        parent_thread_id=old_thread_id,
+        boundary_message_id=boundary_message_id,
+    )
 
     # Re-fetch the user: LocalStorage.add_message persists into a reloaded copy, so
     # the object above is stale and saving it would wipe the just-cloned messages.
