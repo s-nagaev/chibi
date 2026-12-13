@@ -1,6 +1,8 @@
 import asyncio
 import datetime
-from typing import Any, Unpack
+import time
+from collections.abc import Coroutine
+from typing import Any, Unpack, cast
 from uuid import uuid4
 
 from loguru import logger
@@ -20,6 +22,7 @@ from chibi.services.providers.tools.utils import (
     get_sub_agent_response,
     resolve_session_context,
 )
+from chibi.services.subagent_registry import SubagentRecord, SubagentRegistry, make_prompt_preview
 from chibi.utils.app import convert_list_of_models_to_str
 
 
@@ -203,10 +206,48 @@ class DelegateTool(ChibiTool):
         # the timeout and cancellation branches.
         subagent_tracker.subagent_started(caller_thread_id, name=model_name, subagent_id=subagent_id)
         try:
-            response: ChatResponseSchema = await asyncio.wait_for(fut=coro, timeout=timeout)
+            # A dedicated inner task makes the cancellable handle of this
+            # delegation precise at every nesting depth: a nested delegation
+            # runs in the foreground inside the child subagent's own task, so
+            # asyncio.current_task() there points at the ancestor and killing
+            # it would cancel the whole child. Cancelling `inner` hits exactly
+            # this delegation; outer cancellation (e.g. /stop) still
+            # propagates through wait_for below, so its semantics are
+            # unchanged.
+            inner: asyncio.Task[ChatResponseSchema] = asyncio.create_task(
+                # inject_database types the wrapper as returning Awaitable, but
+                # at runtime calling it produces a coroutine object.
+                cast("Coroutine[Any, Any, ChatResponseSchema]", coro),
+                name=f"subagent-{subagent_id}",
+            )
+            # Contiguity invariant: create_task -> register -> await stay
+            # three contiguous synchronous statements with no awaits between
+            # them, so a cancellation can never land between task creation
+            # and registration. The registry is the shared mutable state
+            # sanctioned for the subagent-control feature (AGENTS.md §5.2
+            # declared scope); register here and the tolerant unregister in
+            # the finally below are its documented state changes.
+            SubagentRegistry().register(
+                SubagentRecord(
+                    subagent_id=subagent_id,
+                    user_id=user_id,
+                    storage_id=caller_storage_id,
+                    thread_id=caller_thread_id,
+                    provider_name=provider_name,
+                    model_name=model_name,
+                    subagent_name=subagent_name or "",
+                    prompt_preview=make_prompt_preview(prompt),
+                    task=inner,
+                    started_at=time.time(),
+                )
+            )
+            response: ChatResponseSchema = await asyncio.wait_for(fut=inner, timeout=timeout)
         except asyncio.TimeoutError:
             raise ToolException("Timed out waiting for delegated task to complete!")
         finally:
+            # Tolerant by design: the record is already gone when this
+            # delegation was killed, because the killer unregisters first.
+            SubagentRegistry().unregister(subagent_id)
             subagent_tracker.subagent_finished(caller_thread_id, name=model_name, subagent_id=subagent_id)
 
         logger.log("SUBAGENT", f"[{model_name or caller_model}] Delegated task is done: {response.answer}")
