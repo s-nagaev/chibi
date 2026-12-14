@@ -4,7 +4,7 @@ import binascii
 import itertools
 import json
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Optional, cast
 
 from anthropic.types import (
@@ -583,7 +583,7 @@ class TelegramFileMeta(BaseModel):
     file_size: int
     mime_type: str
     file_unique_id: str
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     short_description: str | None = None
     full_description: str | None = None
     text: str | None = None

@@ -205,7 +205,7 @@ class TestParsingHelpers:
 
 
 class TestKeyGatedRegistration:
-    def test_jina_search_registers_only_with_key(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_jina_tools_register_only_with_key(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import chibi.services.providers.tools.jina as jina_module
 
         try:
@@ -215,10 +215,11 @@ class TestKeyGatedRegistration:
             assert reloaded.JinaReadTool.register is True
 
             RegisteredChibiTools.tools_map.pop("jina_search", None)
+            RegisteredChibiTools.tools_map.pop("jina_read", None)
             monkeypatch.setattr(gpt_settings, "jina_api_key", None)
             reloaded = importlib.reload(jina_module)
             assert reloaded.JinaSearchTool.register is False
-            assert reloaded.JinaReadTool.register is True
+            assert reloaded.JinaReadTool.register is False
         finally:
             monkeypatch.undo()
             RegisteredChibiTools.tools_map.pop("jina_read", None)

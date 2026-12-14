@@ -1,5 +1,7 @@
 import asyncio
 import locale
+import os
+import platform
 import sys
 from typing import Any, Unpack
 
@@ -49,16 +51,34 @@ def _decode_output(data: bytes) -> str:
         return data.decode("utf-8", errors="replace")
 
 
+def _build_shell_description() -> str:
+    """Compose the ``run_command_in_terminal`` description from the host environment.
+
+    The shell name is derived from the ``$SHELL`` environment variable, the same source
+    the system prompt uses, and falls back to a generic POSIX shell when it is unset
+    (e.g. inside a container). The platform is derived from ``platform.system()``; an
+    unrecognised platform is left unmentioned.
+
+    Returns:
+        Human-readable description of the terminal tool.
+    """
+    tail = "Will run via asyncio.create_subprocess_shell() and return json including return code, stdout and stderr."
+    shell = os.path.basename(os.environ.get("SHELL", "")).strip()
+    if not shell:
+        return f"Run command in a POSIX shell. {tail}"
+
+    os_name = {"Darwin": "macOS", "Linux": "Linux"}.get(platform.system())
+    location = f" ({os_name})" if os_name else ""
+    return f"Run command in the {shell} shell{location}. {tail}"
+
+
 class RunCommandInTerminalTool(ChibiTool):
     register = gpt_settings.filesystem_access
     definition = ChatCompletionToolParam(
         type="function",
         function=FunctionDefinition(
             name="run_command_in_terminal",
-            description=(
-                "Run command in the zsh shell (MacOS). Will run via python's subprocess.run() "
-                "Will return json including return code, stdout and stderr."
-            ),
+            description=_build_shell_description(),
             parameters={
                 "type": "object",
                 "properties": {
