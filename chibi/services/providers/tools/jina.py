@@ -108,7 +108,7 @@ def _map_request_error(context: str, error: Exception) -> ToolException:
 
 
 class JinaReadTool(ChibiTool):
-    register = True
+    register = bool(gpt_settings.jina_api_key)
     definition = ChatCompletionToolParam(
         type="function",
         function=FunctionDefinition(
