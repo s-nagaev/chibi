@@ -346,7 +346,7 @@ O diretório de trabalho do agente — usado para comandos de terminal e informa
 - **Ordem de resolução:** substituição da thread → diretório legado do usuário → configuração `WORKING_DIR`.
 - **Normalização de caminho:** valores definidos são expandidos para caminhos absolutos ao salvar (`~/x` torna-se `/abs/x`); padrões inalterados mantêm a forma original.
 - **Subagentes** criados em uma thread compartilham seu diretório de trabalho — o mesmo caminho efetivo é injetado em seus prompts de sistema e chamadas de ferramentas.
-- As substituições **sobrevivem à clonagem de thread**: `/new_thread_with_current_context` leva o diretório de trabalho junto com mensagens e preferências de modelo.
+- As substituições **sobrevivem à clonagem de thread**: `/fork_thread` leva o diretório de trabalho junto com mensagens e preferências de modelo.
 
 ---
 

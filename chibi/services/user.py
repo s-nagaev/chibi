@@ -2875,6 +2875,38 @@ async def delete_thread_from_map(db: Database, storage_id: int, thread_id: int) 
 
 
 @inject_database
+async def delete_thread_data(db: Database, storage_id: int, thread_id: int) -> None:
+    """Delete every piece of stored data associated with a thread.
+
+    Drops the thread messages and removes all per-thread settings stored on
+    the user: selected models, name, working directory, notes and usage.
+
+    Args:
+        db: The database instance.
+        storage_id: The storage ID (user_id for private, chat_id for groups).
+        thread_id: The ID of the thread to delete.
+
+    Raises:
+        ValueError: If ``thread_id`` is 0 (the default thread is protected
+            and must never be dropped through this helper).
+    """
+    if thread_id == 0:
+        raise ValueError("The default thread (0) cannot be deleted.")
+    user = await db.get_or_create_user(user_id=storage_id)
+    await db.drop_messages(user=user, thread_id=thread_id)
+    user = await db.get_or_create_user(user_id=storage_id)
+    user.thread_messages_map.pop(thread_id, None)
+    user.thread_selected_llm.pop(thread_id, None)
+    user.thread_selected_image_model.pop(thread_id, None)
+    user.thread_selected_video_model.pop(thread_id, None)
+    user.thread_names.pop(thread_id, None)
+    user.thread_working_dirs.pop(thread_id, None)
+    user.thread_notes.pop(thread_id, None)
+    user.thread_usage.pop(thread_id, None)
+    await db.save_user(user)
+
+
+@inject_database
 async def clone_thread_messages(
     db: Database,
     storage_id: int,
@@ -2915,8 +2947,8 @@ async def clone_thread_messages(
     if old_thread_id in user.thread_working_dirs:
         user.thread_working_dirs[new_thread_id] = user.thread_working_dirs[old_thread_id]
 
-    # Store the name only when explicitly given. A nameless clone (fork,
-    # new_thread_with_current_context without a name) must not fabricate a
+    # Store the name only when explicitly given. A nameless clone (fork_thread
+    # without a name) must not fabricate a
     # display name: str(new_thread_id) is the backend wire id, and storing it
     # made the first-request sync overwrite the client-side title with digits.
     if name:

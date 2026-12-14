@@ -4,13 +4,16 @@ import time
 from pathlib import Path
 from typing import Any
 
+from chromadb.errors import ChromaError
 from loguru import logger
 from telegram import (
     CallbackQuery,
 )
 
 from chibi.config import application_settings, gpt_settings
+from chibi.exceptions import ChromaCollectionError, ChromaConnectionError
 from chibi.interfaces.interface import UserInterface
+from chibi.memory.chroma import memory
 from chibi.models import AttachmentMeta
 from chibi.schemas.app import ChatResponseSchema, ModelChangeSchema, VisionResultSchema
 from chibi.services.events.subagent_events import subagent_tracker
@@ -22,7 +25,7 @@ from chibi.services.task_manager import task_manager
 from chibi.services.usage_cache import UsageCacheStore
 from chibi.services.user import (
     clone_thread_messages,
-    delete_thread_from_map,
+    delete_thread_data,
     describe_image,
     generate_image,
     get_chibi_user,
@@ -504,19 +507,22 @@ async def handle_clone_thread(interface: UserInterface, args: list[str] | None =
     return None
 
 
-async def handle_drop_thread(interface: UserInterface, args: list[str] | None = None) -> None:
+async def handle_drop_thread(interface: UserInterface, args: list[str] | None = None, confirmed: bool = False) -> None:
     """Handle /drop_thread command: permanently delete the current thread and all its messages.
 
     Args:
         interface: The user interface instance.
         args: Optional list of arguments (e.g. for confirmation).
+        confirmed: Skip the ``confirm``-in-args check. Used by the Telegram
+            two-step confirmation flow where the pending state was already
+            validated by the ``/drop_thread_confirm`` handler.
     """
 
     if interface.thread_id == 0:
         await interface.send_message(message="❌ Cannot delete the default thread.")
         return None
 
-    if not args or "confirm" not in args:
+    if not confirmed and (not args or "confirm" not in args):
         await interface.send_message(
             message="⚠️ This will permanently delete this thread and all its messages. "
             "Type `/drop_thread confirm` to proceed."
@@ -530,7 +536,13 @@ async def handle_drop_thread(interface: UserInterface, args: list[str] | None = 
         )
         return None
 
-    await reset_chat_history(storage_id=interface.storage_id, thread_id=interface.thread_id)
     UsageCacheStore().invalidate(user_id=interface.storage_id, thread_id=interface.thread_id)
-    await delete_thread_from_map(storage_id=interface.storage_id, thread_id=interface.thread_id)
+    await delete_thread_data(storage_id=interface.storage_id, thread_id=interface.thread_id)
+    if memory is not None:
+        try:
+            await memory.delete_thread(user_id=interface.storage_id, thread_id=interface.thread_id)
+        except (ChromaError, ChromaCollectionError, ChromaConnectionError):
+            logger.exception(
+                f"Failed to delete ChromaDB archive of thread {interface.thread_id} for user {interface.storage_id}"
+            )
     return None

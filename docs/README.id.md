@@ -346,7 +346,7 @@ Direktori kerja agen — digunakan untuk perintah terminal dan dilaporkan ke mod
 - **Urutan resolusi:** override thread → direktori lama tingkat pengguna → pengaturan `WORKING_DIR`.
 - **Normalisasi path:** nilai yang Anda set diperluas menjadi path absolut saat disimpan (`~/x` menjadi `/abs/x`); default yang belum diubah mempertahankan bentuk mentahnya.
 - **Sub-agent** yang dibuat dalam thread berbagi direktori kerja thread tersebut — path efektif yang sama dimasukkan ke system prompt dan tool call mereka.
-- Override **tetap ada saat cloning thread**: `/new_thread_with_current_context` membawa direktori kerja bersama pesan dan preferensi model.
+- Override **tetap ada saat cloning thread**: `/fork_thread` membawa direktori kerja bersama pesan dan preferensi model.
 
 ---
 

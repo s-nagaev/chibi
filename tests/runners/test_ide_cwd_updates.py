@@ -435,7 +435,7 @@ class TestCloneEmission:
             patch("chibi.interfaces.stdio_runner.clone_thread_messages", new=fake_clone),
         ):
             await instance._handle_message(initialize({"cwd_updates": True}))
-            await run_request(instance, "r1", 42, prompt="/new_thread_with_current_context 7")
+            await run_request(instance, "r1", 42, prompt="/fork_thread 7")
             await wait_for_results(output, ["r1"])
 
         clone_updates = [
