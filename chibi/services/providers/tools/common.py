@@ -1,5 +1,4 @@
 import asyncio
-import datetime
 import time
 from collections.abc import Coroutine
 from typing import Any, Unpack, cast
@@ -24,6 +23,7 @@ from chibi.services.providers.tools.utils import (
 )
 from chibi.services.subagent_registry import SubagentRecord, SubagentRegistry, make_prompt_preview
 from chibi.utils.app import convert_list_of_models_to_str
+from chibi.utils.dates import now_local
 
 
 class GetAvailableLLMModelsTool(ChibiTool):
@@ -298,9 +298,9 @@ class GetCurrentDatetimeTool(ChibiTool):
     @classmethod
     async def function(cls, **kwargs: Unpack[AdditionalOptions]) -> dict[str, str]:
         logger.log("TOOL", f"[{kwargs.get('caller_model', 'unknown model')}] Getting current date & time")
-        now = datetime.datetime.now()
+        now = now_local()
         return {
-            "datetime_now": now.strftime("%Y-%m-%d %H:%M:%S"),
+            "datetime_now": now.strftime("%Y-%m-%d %H:%M:%S %Z%z"),
         }
 
 

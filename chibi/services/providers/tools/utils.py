@@ -1,5 +1,4 @@
 import asyncio
-import datetime
 import json
 import urllib.parse
 from collections.abc import Awaitable, Callable
@@ -31,6 +30,7 @@ from chibi.services.providers.tools.exceptions import ToolException
 from chibi.storage.abstract import Database
 from chibi.storage.database import inject_database
 from chibi.utils.app import SingletonMeta
+from chibi.utils.dates import now_local
 
 if TYPE_CHECKING:
     from chibi.services.providers.provider import Provider
@@ -344,7 +344,7 @@ async def get_sub_agent_response(
         "user_type": "llm",
         "current_working_dir": user.get_effective_working_dir(caller_thread_id),
         "prompt": prompt,
-        "datetime_now": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S %Z%z"),
+        "datetime_now": now_local().strftime("%Y-%m-%d %H:%M:%S %Z%z"),
     }
 
     user_message = Message(role="user", content=json.dumps(user_prompt))

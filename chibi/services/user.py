@@ -35,6 +35,7 @@ from chibi.services.usage_cache import CompactionStateStore, UsageCacheStore
 from chibi.storage.abstract import Database
 from chibi.storage.database import inject_database
 from chibi.utils.ack_sentinel import is_pure_ack, strip_ack_sentinel
+from chibi.utils.dates import now_local
 
 if TYPE_CHECKING:
     from chibi.services.providers.provider import Provider
@@ -2024,7 +2025,7 @@ async def get_llm_chat_completion_answer(
             ),
             "job_id": scheduler_job_id,
             "trigger_text": scheduler_trigger_text,
-            "datetime_now": datetime.datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S %Z%z"),
+            "datetime_now": now_local().strftime("%Y-%m-%d %H:%M:%S %Z%z"),
         }
     elif tool_message:
         prompt = {
@@ -2032,14 +2033,14 @@ async def get_llm_chat_completion_answer(
             "desc": "background task is done",
             "tool_name": tool_message.tool_name,
             "tool_response": tool_message.model_dump(),
-            "datetime_now": datetime.datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S %Z%z"),
+            "datetime_now": now_local().strftime("%Y-%m-%d %H:%M:%S %Z%z"),
         }
     elif user_caption:
         prompt = {
             "type": "system message",
             "desc": "user uploaded a file",
             "caption": user_caption,
-            "datetime_now": datetime.datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S %Z%z"),
+            "datetime_now": now_local().strftime("%Y-%m-%d %H:%M:%S %Z%z"),
         }
     elif not user_text_message and getattr(interface, "uploaded_attachments", None):
         # Attachment-only turn with no vision caption (non-image or
@@ -2049,7 +2050,7 @@ async def get_llm_chat_completion_answer(
             "type": "system message",
             "desc": "user uploaded a file",
             "caption": json.dumps({"user_caption": "no data", "images": []}),
-            "datetime_now": datetime.datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S %Z%z"),
+            "datetime_now": now_local().strftime("%Y-%m-%d %H:%M:%S %Z%z"),
         }
     else:
         user_message = (
@@ -2059,7 +2060,7 @@ async def get_llm_chat_completion_answer(
         prompt = {
             "user": interface.user_data,
             "prompt": user_message,
-            "datetime_now": datetime.datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S %Z%z"),
+            "datetime_now": now_local().strftime("%Y-%m-%d %H:%M:%S %Z%z"),
             "type": "user message",
             "transcribed_from_voice_message": bool(user_voice_message),
         }
