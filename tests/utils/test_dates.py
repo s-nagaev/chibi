@@ -31,8 +31,9 @@ def test_now_local_follows_system_timezone(monkeypatch: pytest.MonkeyPatch) -> N
     time.tzset()  # noqa: B010 (monkeypatch restores the env var, but not the C tz state)
     try:
         result = now_local()
-        assert result.utcoffset() is not None
-        assert result.utcoffset().total_seconds() == 3600  # CET (December: +01:00)
+        offset = result.utcoffset()
+        assert offset is not None
+        assert offset.total_seconds() == 3600  # CET (December: +01:00)
         assert result.tzname() == "CET"
     finally:
         # Restore the TZ env var FIRST, then re-sync the C-library tz state.
