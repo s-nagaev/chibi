@@ -410,8 +410,8 @@ class SearchInConversationHistoryTool(ChibiTool):
 
     This tool allows the AI agent to search through past conversations
     using natural language queries. The search covers the current thread and,
-    for a forked thread, the lineage of threads it was forked from — each
-    ancestor being visible only up to the fork point. Requires ChromaDB to be
+    for a forked thread, the lineage of threads it was forked from, with each
+    ancestor visible only up to the fork point. Requires ChromaDB to be
     configured.
 
     Attributes:
@@ -429,7 +429,7 @@ class SearchInConversationHistoryTool(ChibiTool):
             name="search_in_conversation_history",
             description=(
                 "Search through your conversation history using semantic search. The search covers the current "
-                "thread and its lineage — the threads it was forked from, visible only up to the fork point."
+                "thread and its lineage: the threads it was forked from, visible only up to the fork point."
             ),
             parameters={
                 "type": "object",

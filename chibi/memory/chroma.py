@@ -711,7 +711,8 @@ class InternalChromaLongConversationMemory(LongConversationMemory):
 
         Returns:
             The collection, or None when it does not exist (or cannot be
-            opened) — a missing ancestor collection is skipped silently.
+            opened, in which case a missing ancestor collection is skipped
+            silently).
         """
         try:
             return await asyncio.to_thread(
@@ -1402,7 +1403,8 @@ class ExternalChromaLongConversationMemory(LongConversationMemory):
 
         Returns:
             The collection, or None when it does not exist (or cannot be
-            opened) — a missing ancestor collection is skipped silently.
+            opened, in which case a missing ancestor collection is skipped
+            silently).
         """
         try:
             client = await self._get_client()

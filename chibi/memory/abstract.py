@@ -17,7 +17,8 @@ class SearchScope(NamedTuple):
     """One search scope: a collection name with an optional numeric fork boundary.
 
     ``boundary`` is the maximum ``message_id_num`` the requesting thread may
-    see in that collection (``None`` means no boundary — the whole collection).
+    see in that collection (``None`` means no boundary, i.e. the whole
+    collection).
     """
 
     collection: str

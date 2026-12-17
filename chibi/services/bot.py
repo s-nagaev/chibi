@@ -524,14 +524,20 @@ async def handle_drop_thread(interface: UserInterface, args: list[str] | None = 
         if children:
             message += (
                 f"This thread has {len(children)} fork(s) created from it. After deletion, "
-                "those forks' ancestor memory search will no longer find this thread's "
-                "archived messages: its collection will be silently skipped. "
+                "those forks' ancestor memory search may still surface this thread's archived "
+                "messages for up to 180 days, until automatic pruning removes them. "
             )
         message += "Type `/drop_thread confirm` to proceed."
         await interface.send_message(message=message)
         return None
 
     children = await get_thread_children(storage_id=interface.storage_id, thread_id=interface.thread_id)
+    if children:
+        await interface.send_message(
+            message=f"⚠️ This thread has {len(children)} fork(s) created from it. After deletion, "
+            "their ancestor memory search may still surface this thread's archived messages "
+            "for up to 180 days, until automatic pruning removes them."
+        )
     success = await interface.delete_thread()
     if not success:
         await interface.send_message(
@@ -543,10 +549,4 @@ async def handle_drop_thread(interface: UserInterface, args: list[str] | None = 
     UsageCacheStore().invalidate(user_id=interface.storage_id, thread_id=interface.thread_id)
     await delete_thread_from_map(storage_id=interface.storage_id, thread_id=interface.thread_id)
     await delete_thread_lineage(storage_id=interface.storage_id, thread_id=interface.thread_id)
-    if children:
-        await interface.send_message(
-            message="⚠️ The deleted thread had fork(s) created from it. Their ancestor memory "
-            "search will no longer find the deleted thread's archived messages: its "
-            "collection will be silently skipped."
-        )
     return None

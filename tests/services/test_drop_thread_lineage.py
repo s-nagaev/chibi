@@ -1,9 +1,10 @@
 """Tests for the /drop_thread fork-awareness policy.
 
 A thread with forks may still be dropped, but the command must warn: the
-forks' ancestor memory search stops finding the deleted thread's collection
-(its ChromaDB collection is silently skipped by the lineage-aware search).
-The dropped thread's own lineage record is cleaned up as well.
+forks' ancestor memory search may still surface the deleted thread's archived
+messages for up to 180 days, until automatic pruning removes them. The fork
+warning is sent before the forum topic is deleted, so it actually reaches the
+user, and the dropped thread's own lineage record is cleaned up as well.
 """
 
 from __future__ import annotations
@@ -77,7 +78,7 @@ async def test_drop_prompt_warns_about_forks() -> None:
 
     assert len(fake.sent_messages) == 1
     assert "fork" in fake.sent_messages[0]
-    assert "silently skipped" in fake.sent_messages[0]
+    assert "180 days" in fake.sent_messages[0]
     assert "/drop_thread confirm" in fake.sent_messages[0]
 
 
@@ -116,7 +117,7 @@ async def test_drop_of_thread_with_forks_proceeds_and_reports_the_consequence() 
     store_cls.return_value.invalidate.assert_called_once_with(user_id=321, thread_id=42)
     assert len(fake.sent_messages) == 1
     assert "fork" in fake.sent_messages[0]
-    assert "silently skipped" in fake.sent_messages[0]
+    assert "180 days" in fake.sent_messages[0]
 
 
 @pytest.mark.asyncio
@@ -137,8 +138,8 @@ async def test_drop_of_childless_thread_sends_no_fork_warning() -> None:
 
 
 @pytest.mark.asyncio
-async def test_drop_failure_reports_error_without_fork_warning() -> None:
-    """A failed deletion reports the error and stays silent about forks."""
+async def test_drop_failure_reports_error_after_fork_warning() -> None:
+    """A failed deletion still sends the pre-delete fork warning, then the error."""
     fake = _FakeDropInterface(delete_result=False)
 
     with (
@@ -146,8 +147,10 @@ async def test_drop_failure_reports_error_without_fork_warning() -> None:
     ):
         await handle_drop_thread(interface=cast("UserInterface", fake), args=["confirm"])
 
-    assert len(fake.sent_messages) == 1
-    assert "Failed to delete" in fake.sent_messages[0]
+    assert len(fake.sent_messages) == 2
+    assert "fork" in fake.sent_messages[0]
+    assert "180 days" in fake.sent_messages[0]
+    assert "Failed to delete" in fake.sent_messages[1]
 
 
 @pytest.mark.asyncio
