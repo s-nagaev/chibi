@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from chibi.memory.chroma import with_chroma_archival
-from chibi.models import COMPACTION_SEED_SOURCE, Message, User
+from chibi.models import COMPACTION_SEED_SOURCE, THREAD_FORK_CLONE_SOURCE, Message, User
 from chibi.services.context_note import CONTEXT_NOTE_OPEN, format_context_note
 from chibi.services.user import COMPACTION_QUESTION
 from chibi.utils.ack_sentinel import ACK_SENTINEL
@@ -243,6 +243,40 @@ class TestWithChromaArchival:
 
             wrapped = with_chroma_archival(mock_memory)(mock_inner)
             await wrapped.add_message(user, seed)
+            await wrapped.add_message(user, regular)
+
+            mock_task_manager.run_task.assert_called_once()
+            call_args = mock_task_manager.run_task.call_args
+            assert call_args[0][0].cr_code.co_name == "archive"
+            assert call_args[1]["user_id"] == user.id
+
+    @pytest.mark.asyncio
+    async def test_fork_clone_messages_are_not_archived(self, mock_inner, mock_memory, user):
+        """Thread clones must stay out of the archive: the fork reads its parent through lineage."""
+
+        clone = Message(role="user", content="cloned from the parent thread", source=THREAD_FORK_CLONE_SOURCE)
+
+        with patch("chibi.memory.chroma.task_manager") as mock_task_manager:
+            mock_task_manager.run_task = MagicMock()
+
+            wrapped = with_chroma_archival(mock_memory)(mock_inner)
+            await wrapped.add_message(user, clone)
+
+            assert mock_inner.add_message_called is True
+            mock_task_manager.run_task.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_normal_message_is_archived_next_to_a_skipped_fork_clone(self, mock_inner, mock_memory, user):
+        """A regular message written after a clone is still archived."""
+
+        clone = Message(role="user", content="cloned from the parent thread", source=THREAD_FORK_CLONE_SOURCE)
+        regular = Message(role="user", content="Tell me about ChromaDB after the clone")
+
+        with patch("chibi.memory.chroma.task_manager") as mock_task_manager:
+            mock_task_manager.run_task = MagicMock()
+
+            wrapped = with_chroma_archival(mock_memory)(mock_inner)
+            await wrapped.add_message(user, clone)
             await wrapped.add_message(user, regular)
 
             mock_task_manager.run_task.assert_called_once()

@@ -110,11 +110,13 @@ warn_unused_ignores = true
 allow_untyped_calls = true
 plugins = [ "pydantic.mypy" ]
 
-# These tests stub bound methods with AsyncMock by design; precise fixture
-# annotations would otherwise trip method-assign/attr-defined on every stub.
+# These tests stub bound methods and chroma client attributes with AsyncMock
+# by design; precise fixture annotations would otherwise trip method-assign/
+# attr-defined on every stub, and the lineage search test passes raw scope
+# tuples and asserts on call args of optional client attributes.
 [[tool.mypy.overrides]]
-module = "tests.test_chroma_exception_handling"
-disable_error_code = ["method-assign", "attr-defined"]
+module = ["tests.test_chroma_exception_handling", "tests.test_lineage_aware_search"]
+disable_error_code = ["method-assign", "attr-defined", "union-attr", "list-item"]
 
 
 [tool.vulture]

@@ -1,4 +1,6 @@
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
+from typing import NamedTuple
 
 from chromadb import GetResult
 from pydantic import BaseModel
@@ -9,6 +11,18 @@ from chibi.models import Message
 from chibi.utils.app import SingletonMeta
 
 EDGE_THRESHOLD = 2
+
+
+class SearchScope(NamedTuple):
+    """One search scope: a collection name with an optional numeric fork boundary.
+
+    ``boundary`` is the maximum ``message_id_num`` the requesting thread may
+    see in that collection (``None`` means no boundary, i.e. the whole
+    collection).
+    """
+
+    collection: str
+    boundary: int | None = None
 
 
 class MemorySearchResult(BaseModel):
@@ -86,7 +100,14 @@ class LongConversationMemory(ABC, metaclass=SingletonMeta):
         pass
 
     @abstractmethod
-    async def search(self, user_id: int, query: str, n_results: int, thread_id: int = 0) -> list[MemorySearchResult]:
+    async def search(
+        self,
+        user_id: int,
+        query: str,
+        n_results: int,
+        thread_id: int = 0,
+        scope_chain: Sequence[SearchScope] | None = None,
+    ) -> list[MemorySearchResult]:
         """Search archived messages by semantic similarity.
 
         Args:
@@ -94,6 +115,10 @@ class LongConversationMemory(ABC, metaclass=SingletonMeta):
             query: Search query string.
             n_results: Maximum number of results to return.
             thread_id: Thread ID (default: 0).
+            scope_chain: Optional chain of scopes (collection, boundary) to
+                search in addition to the current thread's collection. A
+                boundary limits ancestor hits to ``message_id_num <= boundary``.
+                When omitted, only the current thread's collection is searched.
 
         Returns:
             List of search results.
