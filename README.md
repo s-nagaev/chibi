@@ -333,6 +333,10 @@ Chibi: *analyzes changes, suggests improvements, updates docs via MCP*
 - **Migration:** if you set `MAX_HISTORY_TOKENS` explicitly in your `.env`, re-tune it to the **~200k scale** (e.g. `100000` -> `200000`) unless your deployment deliberately targets small-window models, in which case keep a value that fits your smallest model's context window. If you never set it, the new default applies automatically.
 - The cold-start fallback (first turn after a process restart, when no provider data is cached yet) still uses the old heuristic so summarization remains functional.
 
+### `MAX_CONVERSATION_AGE_MINUTES` — message retention
+
+`MAX_CONVERSATION_AGE_MINUTES` controls how long a chat message stays in the stored conversation history before it expires. The default is `0`: messages are kept **forever** — they never expire, and messages stored earlier under a finite value become permanent on the next start (an idempotent startup sweep removes their remaining Redis expirations). Set it to a positive number of minutes to return to expiring history; only messages written after the change receive the new expiration, and thread deletion (`/drop_thread`) always purges a thread's messages and per-thread settings completely.
+
 ### `REACTIVE_CONTEXT_RECOVERY` — one-shot retry after context overflow
 
 `REACTIVE_CONTEXT_RECOVERY` (default: `true`) is the reactive safety net that complements the proactive `MAX_HISTORY_TOKENS` threshold. When a provider rejects a request with a typed `context_length_exceeded` error, Chibi automatically summarizes the conversation history and retries the turn **exactly once**. If the retry succeeds, the user receives a normal answer (with a short note that context was compressed). If the retry overflows again or recovery fails for any reason, the turn falls back to the existing apology path — the summarization+retry loop can never run more than once per original turn. Set to `false` to disable reactive recovery and keep the pre-existing behavior (log + apology, no retry).
