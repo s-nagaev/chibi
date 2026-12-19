@@ -285,6 +285,45 @@ class TestWakeAndPendingDetection:
         ]
         assert background_work_pending(conversation) is False
 
+    def test_two_background_dispatches_and_one_wake_stay_pending(self) -> None:
+        # Regression: the pending set keyed by tool name collapsed concurrent
+        # same-name dispatches, so the first result wake wrongly cleared all
+        # of them and licensed an overeager ack.
+        dispatch = json.dumps({"tool_name": "delegate_task", "status": "tool is running in background", "result": {}})
+        result_wake = json.dumps(
+            {
+                "type": "tool response",
+                "desc": "background task is done",
+                "tool_name": "delegate_task",
+                "tool_response": {"tool_name": "delegate_task", "status": "ok", "result": {}},
+            }
+        )
+        conversation = [
+            Message(role="tool", content=dispatch, tool_call_id="t1"),
+            Message(role="tool", content=dispatch, tool_call_id="t2"),
+            Message(role="user", content=result_wake),
+        ]
+        assert background_work_pending(conversation) is True
+
+    def test_more_wakes_than_dispatches_never_go_negative(self) -> None:
+        # The clamp keeps the counter at zero: a duplicate result wake for an
+        # already-answered dispatch must not resurrect a pending count.
+        dispatch = json.dumps({"tool_name": "delegate_task", "status": "tool is running in background", "result": {}})
+        result_wake = json.dumps(
+            {
+                "type": "tool response",
+                "desc": "background task is done",
+                "tool_name": "delegate_task",
+                "tool_response": {"tool_name": "delegate_task", "status": "ok", "result": {}},
+            }
+        )
+        conversation = [
+            Message(role="tool", content=dispatch, tool_call_id="t1"),
+            Message(role="user", content=result_wake),
+            Message(role="user", content=result_wake),
+        ]
+        assert background_work_pending(conversation) is False
+
     def test_plain_text_history_is_never_pending(self) -> None:
         assert background_work_pending(_conversation("Hi", "there")) is False
 
