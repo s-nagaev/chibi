@@ -56,18 +56,24 @@ def _build_shell_description() -> str:
 
     The shell name is derived from the ``$SHELL`` environment variable, the same source
     the system prompt uses, and falls back to a generic POSIX shell when it is unset
-    (e.g. inside a container). The platform is derived from ``platform.system()``; an
-    unrecognised platform is left unmentioned.
+    (e.g. inside a container). On Windows ``$SHELL`` is normally unset, so the shell is
+    taken from ``%COMSPEC%`` instead. The platform is derived from ``platform.system()``;
+    an unrecognised platform is left unmentioned.
 
     Returns:
         Human-readable description of the terminal tool.
     """
     tail = "Will run via asyncio.create_subprocess_shell() and return json including return code, stdout and stderr."
+
+    if sys.platform == "win32":
+        comspec = os.path.basename(os.environ.get("COMSPEC", "cmd.exe")).strip()
+        return f"Run command in the Windows {comspec} shell (Windows). {tail}"
+
     shell = os.path.basename(os.environ.get("SHELL", "")).strip()
     if not shell:
         return f"Run command in a POSIX shell. {tail}"
 
-    os_name = {"Darwin": "macOS", "Linux": "Linux"}.get(platform.system())
+    os_name = {"Darwin": "macOS", "Linux": "Linux", "Windows": "Windows"}.get(platform.system())
     location = f" ({os_name})" if os_name else ""
     return f"Run command in the {shell} shell{location}. {tail}"
 
