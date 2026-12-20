@@ -21,6 +21,7 @@ repair round-trip, and fails loudly instead of letting a turn pass silently.
 """
 
 import json
+from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from json import JSONDecodeError
 from typing import Any, Literal, NamedTuple, TypeVar, cast
@@ -312,17 +313,21 @@ def background_work_pending(conversation: Sequence[Message]) -> bool:
     Returns:
         True when at least one background dispatch has no matching result.
     """
-    pending: set[str] = set()
+    pending: Counter[str] = Counter()
     for message in conversation:
         payload = _json_payload(message.content)
         if payload is None:
             continue
         if message.role == "tool" and payload.get("status") == _BACKGROUND_DISPATCH_STATUS:
-            pending.add(str(payload.get("tool_name")))
+            pending[str(payload.get("tool_name"))] += 1
         elif message.role == "user" and payload.get("type") == WAKE_TOOL_RESPONSE:
             tool_response = payload.get("tool_response")
             if isinstance(tool_response, dict):
-                pending.discard(str(tool_response.get("tool_name")))
+                tool_name = str(tool_response.get("tool_name"))
+                if pending[tool_name] > 0:
+                    pending[tool_name] -= 1
+                    if not pending[tool_name]:
+                        del pending[tool_name]
     return bool(pending)
 
 
