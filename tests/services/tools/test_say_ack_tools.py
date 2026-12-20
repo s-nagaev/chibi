@@ -18,6 +18,7 @@ from chibi.constants import (
     _RENAME_CLIENTS,
     DELEGATION_RULES,
     SCHEDULER_HINT_PROMPT,
+    TOOL_RESPONSE_WAKE_DESC,
     get_llm_prompt,
 )
 from chibi.schemas.app import ChatResponseSchema, ModelChangeSchema
@@ -133,6 +134,45 @@ class TestMigratedPromptContract:
         assert "ack_silently()" in SCHEDULER_HINT_PROMPT
         assert "<chibi>ACK</chibi>" not in SCHEDULER_HINT_PROMPT
         assert "else ACK" not in SCHEDULER_HINT_PROMPT
+
+
+class TestToolResponseWakeDeliveryRule:
+    """The prompt must state the delivery rule in procedure, not only in a tool description."""
+
+    def test_delivery_section_states_the_tool_response_wake_rule(self) -> None:
+        prompt = get_llm_prompt(filesystem_access=True, allow_delegation=True)
+        delivery_block = prompt.split("DELIVERY AND SILENCE")[1].split("# Guiding Principles")[0]
+        normalized = " ".join(delivery_block.split())
+        assert 'A "tool response" wake is NOT automatically an intermediate state' in normalized
+        assert "is this the last unfinished background task of the user's request?" in normalized
+        assert "MUST be delivered via say()" in normalized
+        assert "applies only while OTHER background tasks are still running" in normalized
+
+    def test_delivery_section_carries_no_em_dash_in_the_new_rule(self) -> None:
+        """The new rule paragraph uses plain punctuation only."""
+        prompt = get_llm_prompt(filesystem_access=True, allow_delegation=True)
+        delivery_block = prompt.split("DELIVERY AND SILENCE")[1].split("# Guiding Principles")[0]
+        rule_paragraph = delivery_block.split('A "tool response" wake is NOT automatically an intermediate state.')[1]
+        rule_paragraph = rule_paragraph.split("#### Example of what not to do:")[0]
+        assert "—" not in rule_paragraph
+        assert "—" not in TOOL_RESPONSE_WAKE_DESC
+
+    def test_wake_description_states_the_delivery_obligation(self) -> None:
+        """The wake description itself must tell the model when the result is owed."""
+        normalized = " ".join(TOOL_RESPONSE_WAKE_DESC.split())
+        assert "the user has NOT seen it" in normalized
+        assert "ending the turn with ack_silently() is fine" in normalized
+        assert "the user is owed this result now" in normalized
+        assert "deliver a concise summary of tool_response below via say()" in normalized
+        assert "do not paste the raw payload" in normalized
+
+    def test_wake_description_carries_no_em_dash(self) -> None:
+        assert "—" not in TOOL_RESPONSE_WAKE_DESC
+
+    def test_wake_description_replaces_the_bare_bare_desc(self) -> None:
+        """The old bare description licensed a silent ack of the only answer."""
+        assert "background task is done" != TOOL_RESPONSE_WAKE_DESC
+        assert "background task is done" not in TOOL_RESPONSE_WAKE_DESC
 
 
 class TestThreadNamingPromptGating:

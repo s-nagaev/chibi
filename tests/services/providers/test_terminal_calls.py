@@ -34,6 +34,7 @@ from openai.types.chat.chat_completion_message_tool_call import (
 from openai.types.responses import ResponseFunctionToolCall
 
 import chibi.services.providers.tools  # noqa: F401  (side effect: primes chibi.config)
+from chibi.constants import TOOL_RESPONSE_WAKE_DESC
 from chibi.exceptions import SilentTurnError
 from chibi.interfaces.interface import UserInterface
 from chibi.models import Message, User
@@ -68,7 +69,7 @@ def _tool_response_wake(tool_name: str = "delegate_task") -> str:
     return json.dumps(
         {
             "type": "tool response",
-            "desc": "background task is done",
+            "desc": TOOL_RESPONSE_WAKE_DESC,
             "tool_name": tool_name,
             "tool_response": {"tool_name": tool_name, "status": "ok", "result": {}},
             "datetime_now": "2026-10-20 12:00:00 UTC+0000",

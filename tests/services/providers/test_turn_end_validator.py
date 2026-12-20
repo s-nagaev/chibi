@@ -34,6 +34,7 @@ from openai.types.chat.chat_completion_message_tool_call import (
 )
 
 import chibi.services.providers.tools  # noqa: F401  (side effect: primes chibi.config)
+from chibi.constants import TOOL_RESPONSE_WAKE_DESC
 from chibi.exceptions import SilentTurnError
 from chibi.interfaces.interface import UserInterface
 from chibi.models import FunctionSchema, Message, ToolSchema, User
@@ -274,7 +275,7 @@ class TestWakeAndPendingDetection:
         result_wake = json.dumps(
             {
                 "type": "tool response",
-                "desc": "background task is done",
+                "desc": TOOL_RESPONSE_WAKE_DESC,
                 "tool_name": "delegate_task",
                 "tool_response": {"tool_name": "delegate_task", "status": "ok", "result": {}},
             }
@@ -293,7 +294,7 @@ class TestWakeAndPendingDetection:
         result_wake = json.dumps(
             {
                 "type": "tool response",
-                "desc": "background task is done",
+                "desc": TOOL_RESPONSE_WAKE_DESC,
                 "tool_name": "delegate_task",
                 "tool_response": {"tool_name": "delegate_task", "status": "ok", "result": {}},
             }
@@ -312,7 +313,7 @@ class TestWakeAndPendingDetection:
         result_wake = json.dumps(
             {
                 "type": "tool response",
-                "desc": "background task is done",
+                "desc": TOOL_RESPONSE_WAKE_DESC,
                 "tool_name": "delegate_task",
                 "tool_response": {"tool_name": "delegate_task", "status": "ok", "result": {}},
             }

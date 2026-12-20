@@ -413,6 +413,18 @@ will be handled by the moderator).
 or `clear_tool_call_history` to keep context clean.
 """
 
+# The description of a background tool-response wake prompt. It tells the
+# model that the result it carries is unseen by the user, when a silent ack
+# is still legitimate, and what to do when the result is the only answer of
+# the turn. The single source of truth: the wake builder and the tests that
+# build wake fixtures both read it, so the two can never drift apart.
+TOOL_RESPONSE_WAKE_DESC = (
+    "Background tool result. This result was produced in the background and the user has NOT seen it; "
+    "it exists only in this message. If other background tasks for the same user request are still in "
+    "flight, ending the turn with ack_silently() is fine. Otherwise the user is owed this result now: "
+    "deliver a concise summary of tool_response below via say() (do not paste the raw payload)."
+)
+
 SCHEDULER_HINT_PROMPT = """
 # Proactive Scheduling (schedule_task)
 
@@ -583,6 +595,11 @@ Use `say(text)` only when you clearly intend to deliver specific information to 
 in all other cases, use ack_silently().
 
 Important: it is prohibited to use ack_silently() instead of replying to the user.
+
+A "tool response" wake is NOT automatically an intermediate state. Before acking one, ask: is this the last
+unfinished background task of the user's request? If yes, the result it carries is the only answer of the turn
+and MUST be delivered via say(). The ack example below applies only while OTHER background tasks are still
+running.
 
 #### Example of what not to do:
 ```
