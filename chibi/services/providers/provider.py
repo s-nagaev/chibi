@@ -1890,8 +1890,9 @@ class AnthropicFriendlyProvider(RestApiFriendlyProvider):
         # thinking.type="enabled" is present — that combination is a hard 400
         # ("Thinking may not be enabled when tool_choice forces tool use",
         # recon C5, VERIFIED live); adaptive thinking plus a forced choice is
-        # accepted. The request omits thinking unless the
-        # ANTHROPIC_THINKING_BUDGET setting enables it (pinned by test).
+        # accepted. Thinking is requested by default (budget 10000); setting
+        # ANTHROPIC_THINKING_BUDGET=0 omits the parameter entirely (pinned by
+        # test).
         # Documentary, UNVERIFIED live (the recon probe hit a 402
         # balance error): MiniMax on the Anthropic-compatible endpoint
         # (api.minimax.io/anthropic) is reported to ignore the forced choice

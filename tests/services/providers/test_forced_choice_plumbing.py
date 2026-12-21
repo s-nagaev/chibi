@@ -14,6 +14,7 @@ actually handed to the client — no live network calls anywhere.
 """
 
 from collections.abc import Iterator
+from contextlib import nullcontext
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock, Mock, PropertyMock, patch
@@ -165,7 +166,7 @@ def _anthropic_answer() -> SimpleNamespace:
 async def _anthropic_payload(
     forcing: bool,
     interface: Any,
-    budget: int = 0,
+    budget: int | None = None,
     max_tokens: int | None = None,
     temperature: float | Omit | None = None,
 ) -> dict[str, Any]:
@@ -174,7 +175,8 @@ async def _anthropic_payload(
     Args:
         forcing: The forced-tool-choice switch state for the request.
         interface: The request interface stub, or None.
-        budget: The ``anthropic_thinking_budget`` value for the request.
+        budget: The ``anthropic_thinking_budget`` value to pin for the request.
+            None leaves the configured default (10000) in place.
         max_tokens: Optional per-call output-token cap.
         temperature: Optional temperature override; None keeps the provider
             default, while ``anthropic_omit`` models an absent temperature.
@@ -188,7 +190,10 @@ async def _anthropic_payload(
     create_mock = AsyncMock(return_value=_anthropic_answer())
     mock_client: Any = SimpleNamespace(messages=SimpleNamespace(create=create_mock, stream=AsyncMock()))
     provider._client = mock_client
-    with _forcing(forcing), patch.object(gpt_settings, "anthropic_thinking_budget", budget):
+    budget_patch = (
+        patch.object(gpt_settings, "anthropic_thinking_budget", budget) if budget is not None else nullcontext()
+    )
+    with _forcing(forcing), budget_patch:
         await provider._generate_content(
             model=TEST_MODEL,
             system_prompt="sp",
@@ -250,7 +255,7 @@ class _FakeAnthropicStream:
 async def _anthropic_stream_payload(
     forcing: bool,
     interface: Any,
-    budget: int = 0,
+    budget: int | None = None,
     max_tokens: int | None = None,
 ) -> dict[str, Any]:
     """Build a streamed Anthropic request, capture the ``messages.stream`` payload.
@@ -258,7 +263,8 @@ async def _anthropic_stream_payload(
     Args:
         forcing: The forced-tool-choice switch state for the request.
         interface: The streaming interface stub, or None.
-        budget: The ``anthropic_thinking_budget`` value for the request.
+        budget: The ``anthropic_thinking_budget`` value to pin for the request.
+            None leaves the configured default (10000) in place.
         max_tokens: Optional per-call output-token cap.
 
     Returns:
@@ -268,7 +274,10 @@ async def _anthropic_stream_payload(
     stream_mock = Mock(return_value=_FakeAnthropicStream(_anthropic_answer()))
     mock_client: Any = SimpleNamespace(messages=SimpleNamespace(create=AsyncMock(), stream=stream_mock))
     provider._client = mock_client
-    with _forcing(forcing), patch.object(gpt_settings, "anthropic_thinking_budget", budget):
+    budget_patch = (
+        patch.object(gpt_settings, "anthropic_thinking_budget", budget) if budget is not None else nullcontext()
+    )
+    with _forcing(forcing), budget_patch:
         await provider._generate_content(
             model=TEST_MODEL,
             system_prompt="sp",
@@ -391,33 +400,44 @@ class TestOpenAIResponses:
 
 class TestAnthropic:
     async def test_off_state_sends_no_tool_choice_field(self) -> None:
-        payload = await _anthropic_payload(forcing=False, interface=INTERFACE_STUB)
+        payload = await _anthropic_payload(forcing=False, interface=INTERFACE_STUB, budget=0)
         # The SDK sentinel (not a dict): the wire request carries no forced
         # choice and behaves exactly as before 4c-2.
         assert payload["tool_choice"] is anthropic_omit
 
     async def test_on_state_forces_any_for_an_interface_request(self) -> None:
-        payload = await _anthropic_payload(forcing=True, interface=INTERFACE_STUB)
+        # budget=0 keeps thinking off: enabled thinking would drop the forced
+        # choice through the guard (recon C5), which is covered separately.
+        payload = await _anthropic_payload(forcing=True, interface=INTERFACE_STUB, budget=0)
         assert payload["tool_choice"] == {"type": "any"}
         offered = {tool["name"] for tool in payload["tools"]}
         assert {"say", "ack_silently"} <= offered
 
     async def test_interface_less_request_sends_no_tool_choice_field(self) -> None:
-        payload = await _anthropic_payload(forcing=True, interface=None)
+        payload = await _anthropic_payload(forcing=True, interface=None, budget=0)
         assert payload["tool_choice"] is anthropic_omit
 
-    async def test_default_off_sends_the_omit_sentinel_on_create(self) -> None:
-        # The thinking kwarg is always present: at budget 0 it holds the SDK
-        # omit sentinel, so the wire request is byte-identical to one built
-        # without the parameter (same pattern as tool_choice above). Enabled
-        # thinking only ever comes from ANTHROPIC_THINKING_BUDGET and routes
-        # through the guard, which drops the forced choice instead of
-        # shipping the recon C5 hard 400.
-        payload = await _anthropic_payload(forcing=True, interface=INTERFACE_STUB)
+    async def test_default_sends_the_enabled_config_on_create(self) -> None:
+        # The default budget of 10000 (pinned by the settings-default test)
+        # turns thinking on out of the box, so the default request carries an
+        # enabled thinking config rather than the omit sentinel. Setting
+        # ANTHROPIC_THINKING_BUDGET=0 brings the sentinel back.
+        payload = await _anthropic_payload(forcing=False, interface=INTERFACE_STUB)
+        assert payload["thinking"] == {"type": "enabled", "budget_tokens": 10000, "display": "summarized"}
+
+    async def test_default_sends_the_enabled_config_on_stream(self) -> None:
+        payload = await _anthropic_stream_payload(forcing=False, interface=STREAM_INTERFACE_STUB)
+        assert payload["thinking"] == {"type": "enabled", "budget_tokens": 10000, "display": "summarized"}
+
+    async def test_budget_zero_sends_the_omit_sentinel_on_create(self) -> None:
+        # An explicit 0 keeps the old off behaviour: the thinking kwarg holds
+        # the SDK omit sentinel, so the wire request carries no thinking
+        # parameter at all.
+        payload = await _anthropic_payload(forcing=False, interface=INTERFACE_STUB, budget=0)
         assert payload["thinking"] is anthropic_omit
 
-    async def test_default_off_sends_the_omit_sentinel_on_stream(self) -> None:
-        payload = await _anthropic_stream_payload(forcing=True, interface=STREAM_INTERFACE_STUB)
+    async def test_budget_zero_sends_the_omit_sentinel_on_stream(self) -> None:
+        payload = await _anthropic_stream_payload(forcing=False, interface=STREAM_INTERFACE_STUB, budget=0)
         assert payload["thinking"] is anthropic_omit
 
 
@@ -505,12 +525,12 @@ async def _run_anthropic_turn(
 
 
 class TestAnthropicThinkingRequest:
-    """``anthropic_thinking_budget``: the opt-in thinking request parameter."""
+    """``anthropic_thinking_budget``: the thinking request parameter (on by default)."""
 
-    def test_the_setting_defaults_to_zero(self) -> None:
+    def test_the_setting_defaults_to_10000(self) -> None:
         # A fresh settings object with the env file ignored pins the field
         # default itself, so an owner .env value cannot hide a regression.
-        assert GPTSettings(_env_file=None).anthropic_thinking_budget == 0
+        assert GPTSettings(_env_file=None).anthropic_thinking_budget == 10000
 
     async def test_budget_sends_the_enabled_config_on_create(self) -> None:
         payload = await _anthropic_payload(forcing=False, interface=INTERFACE_STUB, budget=4096)
