@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, Literal, Optional
 from loguru import logger
 
 from chibi.config import gpt_settings
-from chibi.constants import get_model_context_window
+from chibi.constants import TOOL_RESPONSE_WAKE_DESC, get_model_context_window
 from chibi.exceptions import ContextLengthExceededError, ModelNotAllowedError, NoProviderSelectedError
 from chibi.interfaces.interface import EditorContextProvider, UserInterface
 from chibi.models import COMPACTION_SEED_SOURCE, Message, SelectedModel, TelegramFileMeta, User
@@ -2030,7 +2030,7 @@ async def get_llm_chat_completion_answer(
     elif tool_message:
         prompt = {
             "type": "tool response",
-            "desc": "background task is done",
+            "desc": TOOL_RESPONSE_WAKE_DESC,
             "tool_name": tool_message.tool_name,
             "tool_response": tool_message.model_dump(),
             "datetime_now": now_local().strftime("%Y-%m-%d %H:%M:%S %Z%z"),

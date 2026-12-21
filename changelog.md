@@ -36,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A request with attachments and an empty prompt is accepted.** The stdio request validation treated an empty prompt as an error regardless of attachments, so an attachment-only turn (an image sent with no accompanying text) could not be sent; an empty prompt is now valid when the request carries at least one attachment.
 - **Delegating a task reports a clear error when no models are available at all.** When every provider key is missing or invalid, the agent receives an agent-directed message telling it to ask the user to check that at least one provider API key is configured and valid, instead of an internal error.
 - **Forked threads without a name no longer overwrite the client-side title with digits.** Cloning a thread without an explicit name no longer stores the numeric wire id as the thread name, so the first-request sync keeps the title the client set.
+- **A finished background result is delivered to the user instead of being silently swallowed.** The wake prompt of a background tool result now states that the result is unseen by the user, that a silent acknowledgement is legitimate only while other background tasks are still running, and that otherwise the result must be delivered with a concise summary. The system prompt carries the same rule in its delivery procedure, so a background report that carries the only answer of the turn reaches the user instead of ending the turn in silence.
 
 ## [1.22.0] - 2026-11-23
 
