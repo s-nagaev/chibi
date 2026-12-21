@@ -2,10 +2,11 @@
 
 import json
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, Mock, PropertyMock, patch
 
 import pytest
+from anthropic.types import Message as AnthropicMessage
 from anthropic.types import TextBlock, ToolUseBlock
 from google.genai.types import (
     Candidate,
@@ -30,6 +31,7 @@ from chibi.services.providers.gemini_native import Gemini
 from chibi.services.providers.mistralai_native import MistralAI
 from chibi.services.providers.moonshotai import MoonshotAI
 from chibi.services.providers.openai import OpenAI as ChibiOpenAI
+from chibi.services.providers.provider import GeneratedContent
 from chibi.services.providers.tools.schemas import ToolResponseSchema
 
 TEST_TOKEN = "test-token-for-max-tokens"
@@ -409,6 +411,23 @@ def _tool_response_schema() -> ToolResponseSchema:
     return ToolResponseSchema(tool_name="test_tool", status="ok", result={})
 
 
+def _generated(content: list[Any], usage: Any) -> GeneratedContent:
+    """Wrap stub response parts in the generation result envelope.
+
+    The stubs only need ``content`` and ``usage`` access, so casting the
+    stub to the SDK message type is safe.
+
+    Args:
+        content: The response content blocks of the stub message.
+        usage: The stub usage object.
+
+    Returns:
+        The envelope ``_generate_content`` hands to the turn handler.
+    """
+    stub = SimpleNamespace(content=content, usage=usage)
+    return GeneratedContent(message=cast("AnthropicMessage", stub), forced_tool_choice_sent=False)
+
+
 @pytest.mark.asyncio
 async def test_in_loop_check_applied_on_openai_friendly_path() -> None:
     """The Chat Completions loop applies the in-loop mask to its request list."""
@@ -511,8 +530,8 @@ async def test_in_loop_check_applied_on_anthropic_path() -> None:
     usage = SimpleNamespace(input_tokens=1, output_tokens=1)
     generate_mock = AsyncMock(
         side_effect=[
-            SimpleNamespace(content=[tool_block], usage=usage),
-            SimpleNamespace(content=[text_block], usage=usage),
+            _generated([tool_block], usage),
+            _generated([text_block], usage),
         ]
     )
 
@@ -687,9 +706,9 @@ async def test_in_loop_second_drop_stays_aligned_on_anthropic_path() -> None:
     provider = Anthropic(token=TEST_TOKEN)
     usage = SimpleNamespace(input_tokens=1, output_tokens=1)
     responses = [
-        SimpleNamespace(content=[ToolUseBlock(id="call_1", name="test_tool", input={}, type="tool_use")], usage=usage),
-        SimpleNamespace(content=[ToolUseBlock(id="call_2", name="test_tool", input={}, type="tool_use")], usage=usage),
-        SimpleNamespace(content=[TextBlock(text="Done", type="text")], usage=usage),
+        _generated([ToolUseBlock(id="call_1", name="test_tool", input={}, type="tool_use")], usage),
+        _generated([ToolUseBlock(id="call_2", name="test_tool", input={}, type="tool_use")], usage),
+        _generated([TextBlock(text="Done", type="text")], usage),
     ]
     generate_mock = AsyncMock(side_effect=responses)
     conversation = [
@@ -758,9 +777,9 @@ async def test_in_loop_mask_stays_in_lockstep_on_anthropic_path() -> None:
     provider = Anthropic(token=TEST_TOKEN)
     usage = SimpleNamespace(input_tokens=1, output_tokens=1)
     responses = [
-        SimpleNamespace(content=[ToolUseBlock(id="call_1", name="test_tool", input={}, type="tool_use")], usage=usage),
-        SimpleNamespace(content=[ToolUseBlock(id="call_2", name="test_tool", input={}, type="tool_use")], usage=usage),
-        SimpleNamespace(content=[TextBlock(text="Done", type="text")], usage=usage),
+        _generated([ToolUseBlock(id="call_1", name="test_tool", input={}, type="tool_use")], usage),
+        _generated([ToolUseBlock(id="call_2", name="test_tool", input={}, type="tool_use")], usage),
+        _generated([TextBlock(text="Done", type="text")], usage),
     ]
     generate_mock = AsyncMock(side_effect=responses)
     check_mock = AsyncMock(side_effect=_in_loop_two_drop_masks())

@@ -79,6 +79,7 @@ from chibi.services.providers.mistralai_native import MistralAI, _is_retryable_m
 from chibi.services.providers.openai import OpenAI
 from chibi.services.providers.provider import (
     AnthropicFriendlyProvider,
+    GeneratedContent,
     OpenAIFriendlyProvider,
     _OpenAIChatStreamAccumulator,
 )
@@ -1268,7 +1269,7 @@ class TestAnthropicFamilyStreamFallback:
         )
 
     @classmethod
-    async def _run_generate(cls, provider: Any, fake_client: Any, interface: Any) -> AnthropicMessage:
+    async def _run_generate(cls, provider: Any, fake_client: Any, interface: Any) -> GeneratedContent:
         with patch.object(type(provider), "client", new_callable=PropertyMock, return_value=fake_client):
             with patch.object(gpt_settings, "retries", 2):
                 with patch("chibi.services.providers.provider.sleep", new=AsyncMock()):
@@ -1295,7 +1296,7 @@ class TestAnthropicFamilyStreamFallback:
         assert [call.args[0] for call in interface.send_delta.await_args_list] == ["Hel"]
         assert interface.delta_emitted is True
         assert create_mock.await_count == 1
-        assert cast(TextBlock, result.content[0]).text == "ok"
+        assert cast(TextBlock, result.message.content[0]).text == "ok"
 
     async def test_minimax_gateway_latched_retry_is_non_streaming(self) -> None:
         """The MiniMax Anthropic-compatible gateway follows the same fallback policy."""
@@ -1313,7 +1314,7 @@ class TestAnthropicFamilyStreamFallback:
         assert [call.args[0] for call in interface.send_delta.await_args_list] == ["Mi"]
         assert interface.delta_emitted is True
         assert create_mock.await_count == 1
-        assert cast(TextBlock, result.content[0]).text == "minimax ok"
+        assert cast(TextBlock, result.message.content[0]).text == "minimax ok"
 
 
 class TestAckSentinelStreaming:
