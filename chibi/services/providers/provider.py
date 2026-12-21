@@ -23,11 +23,14 @@ from anthropic import omit as anthropic_omit
 from anthropic.types import (
     AssistantMessageParam,
     CacheControlEphemeralParam,
+    ContentBlockParam,
     InputJSONDelta,
     MessageParam,
+    RedactedThinkingBlock,
     TextBlock,
     TextBlockParam,
     TextDelta,
+    ThinkingBlock,
     ThinkingConfigEnabledParam,
     ThinkingConfigParam,
     ToolChoiceAnyParam,
@@ -2159,6 +2162,13 @@ class AnthropicFriendlyProvider(RestApiFriendlyProvider):
                 if answer := getattr(block, "text", None):
                     break
 
+            thinking_text = next(
+                (block.thinking for block in response_message.content if isinstance(block, ThinkingBlock)), None
+            )
+            if thinking_text:
+                await send_llm_thoughts(thoughts=thinking_text, interface=interface)
+                logger.log("THINK", thinking_text)
+
             # The validator judges the raw text, before the legacy "no data"
             # fallback: an empty ending must cost a repair round-trip, never
             # pass silently under a placeholder string.
@@ -2224,12 +2234,14 @@ class AnthropicFriendlyProvider(RestApiFriendlyProvider):
             (part for part in response_message.content if isinstance(part, TextBlock)), None
         )
 
-        if thoughts_part:
-            await send_llm_thoughts(thoughts=thoughts_part.text, interface=interface)
-
-        logger.log(
-            "THINK", f"{model}: {thoughts_part.text if thoughts_part else 'No thoughts'}. {get_usage_msg(usage=usage)}"
+        thinking_text = next(
+            (part.thinking for part in response_message.content if isinstance(part, ThinkingBlock)), None
         )
+        resolved_thoughts = thinking_text or (thoughts_part.text if thoughts_part else "")
+        if resolved_thoughts:
+            await send_llm_thoughts(thoughts=resolved_thoughts, interface=interface)
+
+        logger.log("THINK", f"{model}: {resolved_thoughts or 'No thoughts'}. {get_usage_msg(usage=usage)}")
 
         calls = [
             ToolCallSchema(
@@ -2335,9 +2347,18 @@ class AnthropicFriendlyProvider(RestApiFriendlyProvider):
         )
 
         for tool_call_part, result in zip(tool_call_parts, results):
+            # model_dump() keeps the wire blocks byte-identical; the cast turns
+            # the untyped dict into the TypedDict the message param requires
+            # (AGENTS.md forbids `# type: ignore` for new code).
+            thinking_blocks = [
+                cast(ContentBlockParam, part.model_dump())
+                for part in response_message.content
+                if isinstance(part, (ThinkingBlock, RedactedThinkingBlock))
+            ]
+            text_blocks = [cast(ContentBlockParam, thoughts_part.model_dump())] if thoughts_part is not None else []
             tool_call_message = AssistantMessageParam(
                 role="assistant",
-                content=[part.model_dump() for part in (thoughts_part, tool_call_part) if part is not None],  # type: ignore
+                content=thinking_blocks + text_blocks + [cast(ContentBlockParam, tool_call_part.model_dump())],
             )
 
             tool_result_message = UserMessageParam(
