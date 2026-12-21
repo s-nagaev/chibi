@@ -13,14 +13,19 @@ The tests drive real request construction per adapter and assert the payload
 actually handed to the client — no live network calls anywhere.
 """
 
+from collections.abc import Iterator
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import AsyncMock, PropertyMock, patch
+from unittest.mock import AsyncMock, Mock, PropertyMock, patch
 
 import pytest
+from anthropic import Omit
 from anthropic import omit as anthropic_omit
+from anthropic.types import Message as AnthropicMessage
+from anthropic.types import TextBlock, ToolUseBlock, Usage
 from google.genai.types import FunctionCall as GeminiFunctionCall
 from google.genai.types import FunctionCallingConfigMode
+from loguru import logger
 from openai.types.chat.chat_completion import ChatCompletion, Choice
 from openai.types.chat.chat_completion_message import ChatCompletionMessage
 from openai.types.chat.chat_completion_message_tool_call import (
@@ -38,6 +43,7 @@ from chibi.services.providers.gemini_native import Gemini
 from chibi.services.providers.mistralai_native import MistralAI
 from chibi.services.providers.moonshotai import MoonshotAI
 from chibi.services.providers.openai import OpenAI as ChibiOpenAI
+from chibi.services.providers.provider import GeneratedContent
 from chibi.services.providers.terminal_calls import (
     anthropic_forced_tool_choice,
     forced_choice_applicable,
@@ -51,10 +57,36 @@ TEST_OPENAI_MODEL = "gpt-5.6-terra"
 # is used, so the payload handed to the SDK client is capturable directly.
 INTERFACE_STUB = SimpleNamespace(thread_id=1, streaming_enabled=False, delta_emitted=False, captures_llm_thoughts=False)
 
+# A streaming-capable stub: delta_streaming_allowed() routes the request
+# through _stream_generate_content, so the messages.stream payload is the
+# one handed to the SDK client.
+STREAM_INTERFACE_STUB = SimpleNamespace(
+    thread_id=1,
+    streaming_enabled=True,
+    delta_emitted=False,
+    captures_llm_thoughts=False,
+    send_delta=AsyncMock(),
+)
+
 
 def _forcing(on: bool):
     """Patch the single switch (the one mechanism behind all five adapters)."""
     return patch.object(gpt_settings, "force_terminal_tool_choice", on)
+
+
+@pytest.fixture
+def capture_logs() -> Iterator[list[str]]:
+    """Collect the loguru lines emitted while the test runs.
+
+    Yields:
+        The captured log lines.
+    """
+    lines: list[str] = []
+    handler_id = logger.add(lambda message: lines.append(str(message).rstrip("\n")), level="INFO")
+    try:
+        yield lines
+    finally:
+        logger.remove(handler_id)
 
 
 async def _openai_cc_payload(forcing: bool, interface: Any) -> dict[str, Any]:
@@ -130,21 +162,122 @@ def _anthropic_answer() -> SimpleNamespace:
     return SimpleNamespace(content=[text_block], usage=usage, model=TEST_MODEL, role="assistant")
 
 
-async def _anthropic_payload(forcing: bool, interface: Any) -> dict[str, Any]:
-    """Build an Anthropic request via ``_generate_content``, capture the payload."""
+async def _anthropic_payload(
+    forcing: bool,
+    interface: Any,
+    budget: int = 0,
+    max_tokens: int | None = None,
+    temperature: float | Omit | None = None,
+) -> dict[str, Any]:
+    """Build an Anthropic request via ``_generate_content``, capture the payload.
+
+    Args:
+        forcing: The forced-tool-choice switch state for the request.
+        interface: The request interface stub, or None.
+        budget: The ``anthropic_thinking_budget`` value for the request.
+        max_tokens: Optional per-call output-token cap.
+        temperature: Optional temperature override; None keeps the provider
+            default, while ``anthropic_omit`` models an absent temperature.
+
+    Returns:
+        The keyword arguments handed to ``client.messages.create``.
+    """
     provider = Anthropic(token=TEST_TOKEN)
+    if temperature is not None:
+        provider.temperature = temperature
     create_mock = AsyncMock(return_value=_anthropic_answer())
     mock_client: Any = SimpleNamespace(messages=SimpleNamespace(create=create_mock, stream=AsyncMock()))
     provider._client = mock_client
-    with _forcing(forcing):
+    with _forcing(forcing), patch.object(gpt_settings, "anthropic_thinking_budget", budget):
         await provider._generate_content(
             model=TEST_MODEL,
             system_prompt="sp",
             messages=[{"role": "user", "content": "Hi"}],
             interface=cast("Any", interface),
+            max_tokens=max_tokens,
         )
     assert create_mock.await_args is not None
     return dict(create_mock.await_args.kwargs)
+
+
+class _FakeAnthropicStream:
+    """A stream stub: no events at all, one canned final message."""
+
+    def __init__(self, final: Any) -> None:
+        """Store the canned final message.
+
+        Args:
+            final: The message ``get_final_message`` resolves to.
+        """
+        self._final = final
+
+    async def __aenter__(self) -> "_FakeAnthropicStream":
+        """Enter the stream context.
+
+        Returns:
+            The stream instance itself.
+        """
+        return self
+
+    async def __aexit__(self, *exc: Any) -> None:
+        """Exit the stream context."""
+
+    def __aiter__(self) -> "_FakeAnthropicStream":
+        """Return the empty event iterator.
+
+        Returns:
+            The stream instance itself.
+        """
+        return self
+
+    async def __anext__(self) -> Any:
+        """Produce the next stream event.
+
+        Raises:
+            StopAsyncIteration: Always; the stub carries no events.
+        """
+        raise StopAsyncIteration
+
+    async def get_final_message(self) -> Any:
+        """Return the canned final message.
+
+        Returns:
+            The message the stream aggregates to.
+        """
+        return self._final
+
+
+async def _anthropic_stream_payload(
+    forcing: bool,
+    interface: Any,
+    budget: int = 0,
+    max_tokens: int | None = None,
+) -> dict[str, Any]:
+    """Build a streamed Anthropic request, capture the ``messages.stream`` payload.
+
+    Args:
+        forcing: The forced-tool-choice switch state for the request.
+        interface: The streaming interface stub, or None.
+        budget: The ``anthropic_thinking_budget`` value for the request.
+        max_tokens: Optional per-call output-token cap.
+
+    Returns:
+        The keyword arguments handed to ``client.messages.stream``.
+    """
+    provider = Anthropic(token=TEST_TOKEN)
+    stream_mock = Mock(return_value=_FakeAnthropicStream(_anthropic_answer()))
+    mock_client: Any = SimpleNamespace(messages=SimpleNamespace(create=AsyncMock(), stream=stream_mock))
+    provider._client = mock_client
+    with _forcing(forcing), patch.object(gpt_settings, "anthropic_thinking_budget", budget):
+        await provider._generate_content(
+            model=TEST_MODEL,
+            system_prompt="sp",
+            messages=[{"role": "user", "content": "Hi"}],
+            interface=cast("Any", interface),
+            max_tokens=max_tokens,
+        )
+    assert stream_mock.call_args is not None
+    return dict(stream_mock.call_args.kwargs)
 
 
 async def _gemini_config(forcing: bool, interface: Any) -> Any:
@@ -273,13 +406,19 @@ class TestAnthropic:
         payload = await _anthropic_payload(forcing=True, interface=None)
         assert payload["tool_choice"] is anthropic_omit
 
-    async def test_the_repo_sends_no_thinking_parameter_today(self) -> None:
-        # Pins the current state the recon C5 guard relies on: legacy
-        # thinking.type="enabled" combined with a forced choice is a hard
-        # 400, so a future change that introduces thinking must route it
-        # through the guard (or use adaptive thinking, which is accepted).
+    async def test_default_off_sends_the_omit_sentinel_on_create(self) -> None:
+        # The thinking kwarg is always present: at budget 0 it holds the SDK
+        # omit sentinel, so the wire request is byte-identical to one built
+        # without the parameter (same pattern as tool_choice above). Enabled
+        # thinking only ever comes from ANTHROPIC_THINKING_BUDGET and routes
+        # through the guard, which drops the forced choice instead of
+        # shipping the recon C5 hard 400.
         payload = await _anthropic_payload(forcing=True, interface=INTERFACE_STUB)
-        assert "thinking" not in payload
+        assert payload["thinking"] is anthropic_omit
+
+    async def test_default_off_sends_the_omit_sentinel_on_stream(self) -> None:
+        payload = await _anthropic_stream_payload(forcing=True, interface=STREAM_INTERFACE_STUB)
+        assert payload["thinking"] is anthropic_omit
 
 
 class TestAnthropicThinkingGuard:
@@ -304,6 +443,155 @@ class TestAnthropicThinkingGuard:
     def test_no_thinking_at_all_keeps_the_forced_choice(self) -> None:
         with _forcing(True):
             assert anthropic_forced_tool_choice(interface=cast("Any", INTERFACE_STUB)) == {"type": "any"}
+
+
+def _anthropic_reply(text: str, tool_call: tuple[str, dict[str, Any]] | None = None) -> AnthropicMessage:
+    """Build a real SDK reply message, model_dump-capable like a live response.
+
+    Args:
+        text: The assistant text block content.
+        tool_call: Optional ``(tool name, input)`` pair appended as a
+            tool_use block.
+
+    Returns:
+        The aggregated message a generation would return.
+    """
+    content: list[Any] = [TextBlock(type="text", text=text)]
+    if tool_call is not None:
+        name, payload = tool_call
+        content.append(ToolUseBlock(type="tool_use", id=f"toolu_{name}", name=name, input=payload))
+    return AnthropicMessage(
+        id="msg_1",
+        role="assistant",
+        model=TEST_MODEL,
+        content=content,
+        stop_reason="tool_use" if tool_call else "end_turn",
+        type="message",
+        usage=Usage(input_tokens=1, output_tokens=1),
+    )
+
+
+async def _run_anthropic_turn(
+    reply: AnthropicMessage,
+    forced_tool_choice_sent: bool,
+    interface: Any,
+) -> None:
+    """Drive one Anthropic turn around a canned generation result.
+
+    Args:
+        reply: The aggregated message the mocked generation returns.
+        forced_tool_choice_sent: The forced-tool-choice decision the mocked
+            generation reports to the outcome instrumentation.
+        interface: The request interface stub, or None.
+    """
+    provider = Anthropic(token=TEST_TOKEN)
+    generate_mock = AsyncMock(
+        return_value=GeneratedContent(message=reply, forced_tool_choice_sent=forced_tool_choice_sent)
+    )
+    with (
+        _forcing(True),
+        patch("chibi.services.providers.provider.prepare_system_prompt", new=AsyncMock(return_value="sp")),
+        patch.object(Anthropic, "_generate_content", generate_mock),
+    ):
+        await provider._get_chat_completion_response(
+            messages=[{"role": "user", "content": "Hi"}],
+            model=TEST_MODEL,
+            user=User(id=1),
+            caller_storage_id=1,
+            caller_thread_id=0,
+            system_prompt="",
+            interface=cast("Any", interface),
+        )
+
+
+class TestAnthropicThinkingRequest:
+    """``anthropic_thinking_budget``: the opt-in thinking request parameter."""
+
+    def test_the_setting_defaults_to_zero(self) -> None:
+        # A fresh settings object with the env file ignored pins the field
+        # default itself, so an owner .env value cannot hide a regression.
+        assert GPTSettings(_env_file=None).anthropic_thinking_budget == 0
+
+    async def test_budget_sends_the_enabled_config_on_create(self) -> None:
+        payload = await _anthropic_payload(forcing=False, interface=INTERFACE_STUB, budget=4096)
+        assert payload["thinking"]["type"] == "enabled"
+        assert payload["thinking"]["budget_tokens"] == 4096
+        assert payload["thinking"]["display"] == "summarized"
+
+    async def test_budget_sends_the_enabled_config_on_stream(self) -> None:
+        payload = await _anthropic_stream_payload(forcing=False, interface=STREAM_INTERFACE_STUB, budget=4096)
+        assert payload["thinking"]["type"] == "enabled"
+        assert payload["thinking"]["budget_tokens"] == 4096
+        assert payload["thinking"]["display"] == "summarized"
+
+    async def test_enabled_thinking_drops_the_forced_choice(self) -> None:
+        # recon C5: enabled thinking plus a forced choice is a hard 400, so
+        # the guard drops the force and the request goes out without one.
+        payload = await _anthropic_payload(forcing=True, interface=INTERFACE_STUB, budget=4096)
+        assert payload["tool_choice"] is anthropic_omit
+        assert payload["thinking"]["type"] == "enabled"
+
+    async def test_budget_is_clamped_to_the_output_cap(self) -> None:
+        payload = await _anthropic_payload(forcing=False, interface=INTERFACE_STUB, budget=8000, max_tokens=5000)
+        assert payload["thinking"]["budget_tokens"] == 5000 - 1024
+
+    async def test_clamp_below_the_floor_disables_thinking(self, capture_logs: list[str]) -> None:
+        # min(1500, 2000 - 1024) = 976 is under Anthropic's 1024 minimum:
+        # thinking is dropped with a warning instead of sending a request
+        # the server would reject.
+        payload = await _anthropic_payload(forcing=False, interface=INTERFACE_STUB, budget=1500, max_tokens=2000)
+        assert payload["thinking"] is anthropic_omit
+        disable_warnings = [line for line in capture_logs if "disabling thinking" in line]
+        assert len(disable_warnings) == 1
+
+    async def test_enabled_thinking_warns_on_a_temperature_other_than_one(self, capture_logs: list[str]) -> None:
+        await _anthropic_payload(forcing=False, interface=INTERFACE_STUB, budget=4096, temperature=0.7)
+        warnings = [line for line in capture_logs if "Thinking is enabled but temperature=0.7" in line]
+        assert len(warnings) == 1
+
+    async def test_an_absent_temperature_is_allowed_with_thinking(self, capture_logs: list[str]) -> None:
+        await _anthropic_payload(forcing=False, interface=INTERFACE_STUB, budget=4096, temperature=anthropic_omit)
+        assert not [line for line in capture_logs if "Thinking is enabled but temperature" in line]
+
+    async def test_no_temperature_warning_when_thinking_is_off(self, capture_logs: list[str]) -> None:
+        await _anthropic_payload(forcing=False, interface=INTERFACE_STUB, budget=0, temperature=0.7)
+        assert not [line for line in capture_logs if "Thinking is enabled but temperature" in line]
+
+
+class TestAnthropicForcedOutcomeGating:
+    """Outcome lines must only count a forced choice that actually went out."""
+
+    async def test_ignored_is_counted_when_the_force_reached_the_wire(self, capture_logs: list[str]) -> None:
+        await _run_anthropic_turn(
+            _anthropic_reply("prose answer"), forced_tool_choice_sent=True, interface=INTERFACE_STUB
+        )
+        forced_lines = [line for line in capture_logs if "FORCED_CHOICE" in line]
+        assert len(forced_lines) == 1
+        assert "outcome=ignored" in forced_lines[0]
+
+    async def test_nothing_is_counted_when_the_force_was_dropped(self, capture_logs: list[str]) -> None:
+        await _run_anthropic_turn(
+            _anthropic_reply("prose answer"), forced_tool_choice_sent=False, interface=INTERFACE_STUB
+        )
+        assert not [line for line in capture_logs if "FORCED_CHOICE" in line]
+
+    async def test_honoured_is_counted_when_the_force_reached_the_wire(self, capture_logs: list[str]) -> None:
+        await _run_anthropic_turn(
+            _anthropic_reply("thinking", ("say", {"text": "Forced answer"})),
+            forced_tool_choice_sent=True,
+            interface=INTERFACE_STUB,
+        )
+        forced_lines = [line for line in capture_logs if "FORCED_CHOICE" in line]
+        assert len(forced_lines) == 1
+        assert "outcome=honoured" in forced_lines[0]
+
+    async def test_honoured_is_not_counted_when_the_force_was_dropped(self, capture_logs: list[str]) -> None:
+        await _run_anthropic_turn(
+            _anthropic_reply("thinking", ("say", {"text": "Forced answer"})),
+            forced_tool_choice_sent=False,
+            interface=INTERFACE_STUB,
+        )
+        assert not [line for line in capture_logs if "FORCED_CHOICE" in line]
 
 
 class TestGeminiNative:
@@ -385,17 +673,6 @@ class TestMistralNative:
 class TestForcedChoiceInstrumentation:
     """Honoured/ignored outcomes go through the same greppable sink as
     TURN_MISUSE — log lines only, no new metrics service or storage."""
-
-    @pytest.fixture
-    def capture_logs(self):
-        from loguru import logger as loguru_logger
-
-        lines: list[str] = []
-        handler_id = loguru_logger.add(lambda message: lines.append(str(message).rstrip("\n")), level="INFO")
-        try:
-            yield lines
-        finally:
-            loguru_logger.remove(handler_id)
 
     async def test_a_forced_request_ended_by_a_terminal_call_is_counted_honoured(self, capture_logs) -> None:
         provider = MoonshotAI(token=TEST_TOKEN)

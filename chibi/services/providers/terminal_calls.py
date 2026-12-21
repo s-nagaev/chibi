@@ -666,14 +666,14 @@ def anthropic_forced_tool_choice(
     Hard-400 guard (recon C5, VERIFIED live both directions): legacy
     ``thinking.type = "enabled"`` combined with a forced choice is rejected by
     the API ("Thinking may not be enabled when tool_choice forces tool use"),
-    while adaptive thinking plus a forced choice is accepted. The repo sends
-    no thinking parameter today; if a future change adds one, this guard drops
-    the forced choice for legacy-enabled thinking instead of shipping the 400.
+    while adaptive thinking plus a forced choice is accepted. The guard drops
+    the forced choice whenever the request carries legacy-enabled thinking,
+    instead of shipping the 400.
 
     Args:
         interface: The user interface carried by the request, or None.
-        thinking: The request's thinking configuration, when the adapter sends
-            one (None today; see the no-thinking pin test).
+        thinking: The request's thinking configuration mapping when the
+            adapter sends one, or None when thinking is off the wire.
 
     Returns:
         The forced tool_choice dict, or None when forcing must not be applied.

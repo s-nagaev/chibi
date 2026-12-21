@@ -42,6 +42,7 @@ from chibi.services.providers.gemini_native import Gemini
 from chibi.services.providers.mistralai_native import MistralAI
 from chibi.services.providers.moonshotai import MoonshotAI
 from chibi.services.providers.openai import OpenAI as ChibiOpenAI
+from chibi.services.providers.provider import GeneratedContent
 from chibi.services.providers.terminal_calls import (
     TERMINAL_TOOL_NAMES,
     background_work_pending,
@@ -601,6 +602,18 @@ def _anthropic_message(
     )
 
 
+def _generated(message: AnthropicMessage) -> GeneratedContent:
+    """Wrap a response message in the generation result envelope.
+
+    Args:
+        message: The aggregated response message the mocked generation returns.
+
+    Returns:
+        The envelope ``_generate_content`` hands to the turn handler.
+    """
+    return GeneratedContent(message=message, forced_tool_choice_sent=False)
+
+
 class TestAnthropicLoop:
     """The Anthropic native path, including the empty-text-block rule (R2)."""
 
@@ -609,7 +622,9 @@ class TestAnthropicLoop:
         from chibi.services.providers.anthropic import Anthropic
 
         provider = Anthropic(token=TEST_TOKEN)
-        generate_mock = AsyncMock(return_value=_anthropic_message("thinking", [("say", {"text": "Anthropic answer"})]))
+        generate_mock = AsyncMock(
+            return_value=_generated(_anthropic_message("thinking", [("say", {"text": "Anthropic answer"})]))
+        )
         conversation: list[Message] = [Message(role="user", content="Hi")]
 
         registry_patch, _ = _forbid_terminal_dispatch()
@@ -644,7 +659,9 @@ class TestAnthropicLoop:
         from chibi.services.providers.anthropic import Anthropic
 
         provider = Anthropic(token=TEST_TOKEN)
-        generate_mock = AsyncMock(return_value=_anthropic_message("absorbing the tool result", [("ack_silently", {})]))
+        generate_mock = AsyncMock(
+            return_value=_generated(_anthropic_message("absorbing the tool result", [("ack_silently", {})]))
+        )
         wake = _tool_response_wake()
         conversation: list[Message] = _conversation_with_delivered_answer(wake)
 
@@ -678,7 +695,7 @@ class TestAnthropicLoop:
         from chibi.services.providers.anthropic import Anthropic
 
         provider = Anthropic(token=TEST_TOKEN)
-        generate_mock = AsyncMock(return_value=_anthropic_message(None, [("ack_silently", {})]))
+        generate_mock = AsyncMock(return_value=_generated(_anthropic_message(None, [("ack_silently", {})])))
         wake = _tool_response_wake()
         conversation: list[Message] = _conversation_with_delivered_answer(wake)
 
@@ -1101,8 +1118,8 @@ class TestLoopTrapRegression:
         from chibi.services.providers.anthropic import Anthropic
 
         provider = Anthropic(token=TEST_TOKEN)
-        say_response = _anthropic_message("thinking", [("say", {"text": "2 + 2 = 4."})])
-        ack_response = _anthropic_message("semantically reasonable ack", [("ack_silently", {})])
+        say_response = _generated(_anthropic_message("thinking", [("say", {"text": "2 + 2 = 4."})]))
+        ack_response = _generated(_anthropic_message("semantically reasonable ack", [("ack_silently", {})]))
         generate_mock = AsyncMock(side_effect=[say_response] + [ack_response] * 9)
         wake = _tool_response_wake()
         conversation: list[Message] = [Message(role="user", content=wake)]

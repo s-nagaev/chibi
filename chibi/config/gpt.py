@@ -155,6 +155,15 @@ class GPTSettings(BaseSettings):
     proxy: str | None = Field(default=None)
     public_mode: bool = Field(default=False)
     show_llm_thoughts: bool = Field(default=False)
+    anthropic_thinking_budget: int = Field(
+        default=0,
+        description=(
+            "Thinking budget in tokens for the Anthropic-compatible provider path (Anthropic, MiniMax, "
+            "AnthropicCompatible). 0 (default) sends no thinking parameter at all; a value above 0 requests "
+            "summarized thinking with that budget, clamped to the request output cap minus 1024. Thinking is "
+            "disabled with a warning when the clamp would fall below Anthropic's 1024 minimum."
+        ),
+    )
 
     filesystem_access: bool = Field(default=False)
     allow_delegation: bool = Field(default=True)

@@ -6,6 +6,7 @@ import random
 import re
 from abc import ABC
 from asyncio import sleep
+from dataclasses import dataclass
 from functools import wraps
 from io import BytesIO
 from typing import Any, Awaitable, Callable, Generic, Literal, Optional, ParamSpec, TypeVar, cast
@@ -27,6 +28,8 @@ from anthropic.types import (
     TextBlock,
     TextBlockParam,
     TextDelta,
+    ThinkingConfigEnabledParam,
+    ThinkingConfigParam,
     ToolChoiceAnyParam,
     ToolChoiceToolParam,
     ToolParam,
@@ -1726,6 +1729,81 @@ class RestApiFriendlyProvider(Provider):
         )
 
 
+@dataclass(frozen=True)
+class GeneratedContent:
+    """One resolved Anthropic generation together with the request decisions behind it.
+
+    Attributes:
+        message: The aggregated Anthropic response message.
+        forced_tool_choice_sent: Whether the request carried a forced
+            tool_choice on the wire. The forced-choice guard may drop the
+            force (enabled thinking makes the combination a hard 400), and
+            the outcome instrumentation must not count a force that was
+            never sent.
+    """
+
+    message: AnthropicMessage
+    forced_tool_choice_sent: bool
+
+
+def _anthropic_thinking_wire_value(
+    budget_tokens: int,
+    max_tokens: int | None,
+    default_max_tokens: int,
+) -> tuple[ThinkingConfigParam | Omit, ThinkingConfigEnabledParam | None]:
+    """Resolve the thinking request configuration, clamping the budget to the output cap.
+
+    A budget of 0 keeps thinking off and maps to the SDK ``omit`` sentinel,
+    so the wire request is identical to one built without the parameter. A
+    positive budget is clamped to the output cap minus 1024 reasoning
+    overhead; Anthropic rejects budgets below 1024, so a clamp that falls
+    under that floor disables thinking instead of sending a request the
+    server would reject.
+
+    Args:
+        budget_tokens: The configured thinking budget (``anthropic_thinking_budget``).
+        max_tokens: Optional per-call output-token cap.
+        default_max_tokens: The instance-level output-token cap used when
+            ``max_tokens`` is None.
+
+    Returns:
+        A ``(wire value, guard mapping)`` pair: the wire value is the SDK
+        sentinel when thinking is off, the guard mapping is the enabled
+        config when thinking is on and None otherwise.
+    """
+    if budget_tokens <= 0:
+        return anthropic_omit, None
+    effective_max_tokens = max_tokens if max_tokens is not None else default_max_tokens
+    clamped_budget = min(budget_tokens, effective_max_tokens - 1024)
+    if clamped_budget < 1024:
+        logger.warning(
+            f"anthropic_thinking_budget={budget_tokens} does not fit the effective max_tokens="
+            f"{effective_max_tokens} (thinking needs budget + 1024); disabling thinking for this request."
+        )
+        return anthropic_omit, None
+    thinking = ThinkingConfigEnabledParam(type="enabled", budget_tokens=clamped_budget, display="summarized")
+    return thinking, thinking
+
+
+def _warn_thinking_temperature_conflict(temperature: float | None) -> None:
+    """Warn when enabled thinking meets a temperature the server may reject.
+
+    Enabled thinking requires temperature 1 or an absent temperature; the
+    configured value is never silently rewritten, the warning only makes the
+    combination visible before the server answers.
+
+    Args:
+        temperature: The temperature value actually sent on the wire, or
+            None when the request carries no temperature.
+    """
+    if temperature is not None and temperature != 1:
+        logger.warning(
+            f"Thinking is enabled but temperature={temperature} is configured: enabled thinking requires "
+            "temperature 1 (or no temperature at all), and the server may reject the request. "
+            "Unset or align the temperature to keep thinking working."
+        )
+
+
 class AnthropicFriendlyProvider(RestApiFriendlyProvider):
     frequency_penalty: float | NotGiven | None = gpt_settings.frequency_penalty
     max_tokens: int = gpt_settings.max_tokens
@@ -1771,7 +1849,7 @@ class AnthropicFriendlyProvider(RestApiFriendlyProvider):
         messages: list[MessageParam],
         interface: UserInterface | None = None,
         max_tokens: int | None = None,
-    ) -> AnthropicMessage:
+    ) -> GeneratedContent:
         """Generate an Anthropic message with empty-response retries.
 
         When live delta streaming is allowed for the request, the completion
@@ -1789,7 +1867,8 @@ class AnthropicFriendlyProvider(RestApiFriendlyProvider):
                 instance-level value when provided, exact old behavior when None.
 
         Returns:
-            The final aggregated Anthropic message.
+            The resolved generation: the aggregated message and whether a
+            forced tool_choice was sent on the wire.
 
         Raises:
             ContextLengthExceededError: When the API reports a context-length
@@ -1808,20 +1887,29 @@ class AnthropicFriendlyProvider(RestApiFriendlyProvider):
         # thinking.type="enabled" is present — that combination is a hard 400
         # ("Thinking may not be enabled when tool_choice forces tool use",
         # recon C5, VERIFIED live); adaptive thinking plus a forced choice is
-        # accepted. The repo sends no thinking parameter today (pinned by
-        # test). Documentary, UNVERIFIED live (the recon probe hit a 402
+        # accepted. The request omits thinking unless the
+        # ANTHROPIC_THINKING_BUDGET setting enables it (pinned by test).
+        # Documentary, UNVERIFIED live (the recon probe hit a 402
         # balance error): MiniMax on the Anthropic-compatible endpoint
         # (api.minimax.io/anthropic) is reported to ignore the forced choice
         # and answer in plain text — Minimax shares this loop through
         # AnthropicFriendlyProvider, so if that report is real, its forced
         # requests fall through to the validator like any other prose ending.
         # Never build behaviour on that report.
-        tool_choice = anthropic_forced_tool_choice(interface=interface)
+        thinking, guard_thinking = _anthropic_thinking_wire_value(
+            budget_tokens=gpt_settings.anthropic_thinking_budget,
+            max_tokens=max_tokens,
+            default_max_tokens=self.max_tokens,
+        )
+        if guard_thinking is not None:
+            _warn_thinking_temperature_conflict(self._temperature_extra_body.get("temperature"))
+        tool_choice = anthropic_forced_tool_choice(interface=interface, thinking=guard_thinking)
         # The Anthropic SDK's tool_choice default is `omit`: an explicit None
         # would be serialized as null and rejected, so None maps to omit.
         wire_tool_choice: ToolChoiceAnyParam | Omit = (
             cast("ToolChoiceAnyParam", tool_choice) if tool_choice is not None else anthropic_omit
         )
+        forced_tool_choice_sent = wire_tool_choice is not anthropic_omit
         for attempt in range(gpt_settings.retries):
             try:
                 if delta_streaming_allowed(interface):
@@ -1832,6 +1920,7 @@ class AnthropicFriendlyProvider(RestApiFriendlyProvider):
                         interface=interface,
                         max_tokens=max_tokens,
                         tool_choice=wire_tool_choice,
+                        thinking=thinking,
                     )
                 else:
                     response_message = await self.client.messages.create(
@@ -1843,6 +1932,7 @@ class AnthropicFriendlyProvider(RestApiFriendlyProvider):
                             tools=self.tools_list, interface=interface, name_of=lambda tool: tool["name"]
                         ),
                         tool_choice=wire_tool_choice,
+                        thinking=thinking,
                         system=system_blocks,
                         messages=messages,
                     )
@@ -1853,7 +1943,7 @@ class AnthropicFriendlyProvider(RestApiFriendlyProvider):
                 raise
 
             if response_message.content and len(response_message.content) > 0:
-                return response_message
+                return GeneratedContent(message=response_message, forced_tool_choice_sent=forced_tool_choice_sent)
 
             delay = gpt_settings.backoff_factor * (2**attempt)
             jitter = delay * random.uniform(0.1, 0.5)
@@ -1873,6 +1963,7 @@ class AnthropicFriendlyProvider(RestApiFriendlyProvider):
         interface: UserInterface | None,
         max_tokens: int | None = None,
         tool_choice: ToolChoiceAnyParam | Omit = anthropic_omit,
+        thinking: ThinkingConfigParam | Omit = anthropic_omit,
     ) -> AnthropicMessage:
         """Request a streamed Anthropic completion and return the final message.
 
@@ -1895,6 +1986,9 @@ class AnthropicFriendlyProvider(RestApiFriendlyProvider):
                 forced-choice optimisation; omit/None keeps the default
                 "auto" behaviour). Computed once by ``_generate_content``
                 through ``anthropic_forced_tool_choice``.
+            thinking: The resolved thinking configuration (the SDK omit
+                sentinel keeps the parameter off the wire). Computed once by
+                ``_generate_content`` from ``anthropic_thinking_budget``.
 
         Returns:
             The final aggregated Anthropic message.
@@ -1909,6 +2003,7 @@ class AnthropicFriendlyProvider(RestApiFriendlyProvider):
                 timeout=self.timeout,
                 tools=offered,
                 tool_choice=tool_choice,
+                thinking=thinking,
                 system=system,
                 messages=messages,
             ) as stream,
@@ -2019,13 +2114,14 @@ class AnthropicFriendlyProvider(RestApiFriendlyProvider):
             conversation_messages=conversation_messages,
             thread_id=caller_thread_id,
         )
-        response_message: AnthropicMessage = await self._generate_content(
+        forced_content = await self._generate_content(
             model=model,
             system_prompt=prepared_system_prompt,
             messages=messages,
             interface=interface,
             max_tokens=max_tokens,
         )
+        response_message = forced_content.message
         usage = get_usage_from_anthropic_response(response_message=response_message)
         if track_prompt_size:
             UsageCacheStore().store(
@@ -2048,7 +2144,7 @@ class AnthropicFriendlyProvider(RestApiFriendlyProvider):
 
         tool_call_parts = [part for part in response_message.content if isinstance(part, ToolUseBlock)]
         if not tool_call_parts:
-            if forced_choice_applicable(interface=interface):
+            if forced_choice_applicable(interface=interface) and forced_content.forced_tool_choice_sent:
                 # A forced request answered with prose: the force was ignored.
                 log_forced_choice_outcome(model=model, provider_name=self.name, interface=interface, outcome="ignored")
             assistant_message = AssistantMessageParam(
@@ -2176,7 +2272,7 @@ class AnthropicFriendlyProvider(RestApiFriendlyProvider):
                     thoughts=thoughts_part.text if thoughts_part else "",
                 )
                 logger.log("CALL", f"{model} called the terminal tool {terminal_calls[0].tool_name}; ending the turn.")
-                if forced_choice_applicable(interface=interface):
+                if forced_choice_applicable(interface=interface) and forced_content.forced_tool_choice_sent:
                     log_forced_choice_outcome(
                         model=model, provider_name=self.name, interface=interface, outcome="honoured"
                     )
