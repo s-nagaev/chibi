@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
 import chibi.config  # noqa: F401
+from chibi.config import application_settings
 from chibi.interfaces.stdio_interface import StdioInterface
 from chibi.interfaces.stdio_runner import COMMANDS, PROTOCOL_VERSION, StdioRunner
 from chibi.services.events.show_file_events import show_file_tracker
@@ -163,6 +165,24 @@ class TestHandshake:
 
         assert show_file_tracker._sink is None
         assert instance._show_file_enabled is True
+
+    @pytest.mark.asyncio
+    async def test_run_shutdown_releases_the_sink(self) -> None:
+        """The run() finally block releases the tracker sink on EOF."""
+        instance, _ = runner()
+        lines = [json.dumps(initialize({"file_viewer": True})), ""]
+        object.__setattr__(instance, "_read_line", AsyncMock(side_effect=lines))
+        original_gate = application_settings.scheduler_tool_enabled
+        application_settings.scheduler_tool_enabled = False
+
+        try:
+            with patch("chibi.interfaces.stdio_runner.task_manager") as task_manager_mock:
+                task_manager_mock.shutdown = AsyncMock()
+                await instance.run()
+        finally:
+            application_settings.scheduler_tool_enabled = original_gate
+
+        assert show_file_tracker._sink is None
 
 
 class TestSinkEmission:

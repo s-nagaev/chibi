@@ -25,6 +25,7 @@ from google.genai.types import Candidate, Content, GenerateContentResponse, Part
 from google.genai.types import FunctionCall as GeminiFunctionCall
 from mistralai.client.models import FunctionCall as MistralFunctionCall
 from mistralai.client.models import ToolCall as MistralToolCall
+from openai.types.chat import ChatCompletionToolParam
 from openai.types.chat.chat_completion import ChatCompletion, Choice
 from openai.types.chat.chat_completion_message import ChatCompletionMessage
 from openai.types.chat.chat_completion_message_tool_call import (
@@ -1034,7 +1035,7 @@ class TestShowFileOfferFilter:
     """The show_file tool is offered only when the client can display files."""
 
     @staticmethod
-    def _definitions() -> list[dict[str, Any]]:
+    def _definitions() -> list[ChatCompletionToolParam]:
         return [
             {"type": "function", "function": {"name": "say", "parameters": {}}},
             {"type": "function", "function": {"name": "ack_silently", "parameters": {}}},
@@ -1043,7 +1044,7 @@ class TestShowFileOfferFilter:
         ]
 
     @staticmethod
-    def _names(offered: list[dict[str, Any]]) -> list[str]:
+    def _names(offered: list[ChatCompletionToolParam]) -> list[str]:
         return [definition["function"]["name"] for definition in offered]
 
     def test_interface_without_capability_loses_show_file(self) -> None:
