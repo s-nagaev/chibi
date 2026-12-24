@@ -1,0 +1,2 @@
+{"type":"initialize","protocol_version":1,"client":{"name":"chibi-desktop","version":"0.1.0"},"capabilities":{"file_viewer":true}}
+{"type":"request","request_id":"01HXY9K6SHOWFILE","thread_id":3,"prompt":"show me the deploy notes","workspace_root":"/tmp","active_file":null,"selection":null,"cursor_position":null,"language_id":null}
