@@ -150,6 +150,8 @@ Este comando está pensado para que lo inicie el cliente, no para usarse de form
 
 Los clientes pueden enumerar los modelos seleccionables mediante la solicitud `models` y fijar un modelo por solicitud con el campo opcional `model` del frame `request`; la selección se aplica al hilo antes de ejecutar el prompt, y las respuestas llegan en streaming mientras el turno sigue en curso.
 
+Los clientes que declaran la capacidad `media` reciben el contenido generado por las herramientas integradas como tramas `attachment`. Una imagen generada conserva en el resultado de la herramienta la ruta de su archivo guardado (`images`), de modo que el agente puede inspeccionarla con `analyze_image` o devolverla a `generate_image` como referencia en el mismo hilo, incluso con el acceso al sistema de archivos desactivado.
+
 ---
 ## 🚀 Inicio rápido (Docker)
 
