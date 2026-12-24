@@ -9,7 +9,13 @@ from openai.types.chat import ChatCompletionToolParam
 from openai.types.shared_params import FunctionDefinition
 
 from chibi.services.providers.tools.tool import ChibiTool
-from chibi.services.providers.tools.utils import AdditionalOptions, read_local_file, resolve_local_file
+from chibi.services.providers.tools.utils import (
+    AdditionalOptions,
+    is_managed_media_path,
+    read_local_file,
+    resolve_existing_file,
+    resolve_local_file,
+)
 from chibi.services.user import describe_image
 from chibi.storage.files import get_file_storage
 
@@ -124,7 +130,10 @@ class AnalyzeImageTool(ChibiTool):
             # resolve_local_file gates on filesystem_access, rejects devices,
             # FIFOs and directories, and read_local_file performs the read off
             # the event-loop thread.
-            path = resolve_local_file(absolute_path)
+            if is_managed_media_path(interface, absolute_path):
+                path = resolve_existing_file(absolute_path)
+            else:
+                path = resolve_local_file(absolute_path)
             image_bytes = await read_local_file(path)
 
             # Determine mime type
