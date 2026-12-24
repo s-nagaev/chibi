@@ -13,6 +13,9 @@ PERSONAL_CHAT_TYPES = [constants.ChatType.SENDER, constants.ChatType.PRIVATE]
 # client (served by the same runner). The terminal REPL is intentionally excluded via the
 # explicit deregistration in TerminalRunner.run_chibi.
 _RENAME_CLIENTS = frozenset({"telegram", "tui", "vscode", "pycharm", "neovim"})
+# Client frontends that can render a file in a viewer pane: every JSONL stdio client
+# (served by the same runner). The Telegram bot and the terminal REPL have no viewer.
+_STDIO_CLIENTS = frozenset({"tui", "vscode", "pycharm", "neovim"})
 
 IMAGE_SIZE_OPENAI_LITERAL = Literal["1024x1024", "1536x1024", "1024x1536", "auto"]
 IMAGE_ASPECT_RATIO_LITERAL = Literal["1:1", "3:4", "4:3", "9:16", "16:9"]

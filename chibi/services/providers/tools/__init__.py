@@ -23,6 +23,7 @@ from .ocr_pdf import OcrPdfTool
 from .scheduler import DeleteScheduledTaskTool, ListScheduledTasksTool, ScheduleTaskTool
 from .schemas import ToolResponseSchema
 from .send import SendAudioTool, SendImageTool, SendVideoTool
+from .show import ShowFileTool
 from .subagent_control import KillSubagentTool, ListSubagentsTool
 from .telegram_files import ReadTelegramFileTool
 from .tool import RegisteredChibiTools, RegisteredFunctionsMap
