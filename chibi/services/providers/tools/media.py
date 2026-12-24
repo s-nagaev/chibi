@@ -25,6 +25,7 @@ from chibi.services.providers.tools.utils import (
     deliver_or_store_media,
     delivers_to_user,
     download,
+    is_managed_media_path,
     media_meta_payload,
     require_delivering_interface,
     resolve_media_bytes,
@@ -310,7 +311,8 @@ class GenerateImageTool(ChibiTool):
                         "items": {"type": "string"},
                         "description": (
                             "Local filesystem paths of images to use as reference input (image-to-image). "
-                            "Optional. Requires filesystem access. May be combined with reference_file_ids. "
+                            "Optional. Local paths outside this session's media store require filesystem access. "
+                            "May be combined with reference_file_ids. "
                             "Accepts the 'path' returned by an earlier generate_image call to edit or build "
                             "on a generated image."
                         ),
@@ -384,9 +386,11 @@ class GenerateImageTool(ChibiTool):
         cls._validate_image_input_support(provider_name=provider_name, model=model, provider=provider)
 
         if paths and not gpt_settings.filesystem_access:
-            raise ToolException(
-                "Filesystem access is disabled. Local reference image paths require filesystem_access to be enabled."
-            )
+            if any(not is_managed_media_path(interface, path_str) for path_str in paths):
+                raise ToolException(
+                    "Filesystem access is disabled. "
+                    "Local reference image paths require filesystem_access to be enabled."
+                )
 
         images: list[tuple[bytes, str]] = []
         for file_id in file_ids:
