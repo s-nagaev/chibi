@@ -255,13 +255,19 @@ class UserInterface(ABC):
         """
         raise NotImplementedError
 
-    async def send_images(self, images: list[BytesIO] | list[str], reply: bool = True, **kwargs: Any) -> None:
+    async def send_images(
+        self, images: list[BytesIO] | list[str], reply: bool = True, **kwargs: Any
+    ) -> list[AttachmentMeta]:
         """Sends a list of images to the user.
 
         Args:
             images: A list of image data or paths to send.
             reply: Whether to reply to the user's message.
             **kwargs: Additional arguments for the image sending function.
+
+        Returns:
+            The metadata of the images saved to the attachment storage; empty
+            for interfaces that persist nothing.
         """
         raise NotImplementedError
 

@@ -7,6 +7,7 @@ from rich.console import Console
 from rich.markdown import Markdown
 
 from chibi.interfaces.interface import UserInterface
+from chibi.models import AttachmentMeta
 
 # Module-level shared console for consistent output
 _console = Console()
@@ -266,15 +267,20 @@ class TerminalInterface(UserInterface):
         if caption:
             _console.print(f"[dim]Caption: {caption}[/dim]")
 
-    async def send_images(self, images: list[BytesIO] | list[str], reply: bool = True, **kwargs: Any) -> None:
+    async def send_images(
+        self, images: list[BytesIO] | list[str], reply: bool = True, **kwargs: Any
+    ) -> list[AttachmentMeta]:
         """Sends a list of images to the user.
 
-        In terminal mode, just prints the paths/URLs.
+        In terminal mode, just prints the paths/URLs, so nothing is persisted.
 
         Args:
             images: A list of image data or paths to send.
             reply: Whether to reply to the user's message.
             **kwargs: Additional arguments (unused in terminal).
+
+        Returns:
+            An empty list: nothing is saved to the attachment storage.
         """
         _console.print("[bold]Generated image(s):[/bold]")
         for i, img in enumerate(images, 1):
@@ -282,6 +288,7 @@ class TerminalInterface(UserInterface):
                 _console.print(f"  {i}. {img}")
             else:
                 _console.print(f"  {i}. [image data in memory]")
+        return []
 
     async def send_document(
         self,
