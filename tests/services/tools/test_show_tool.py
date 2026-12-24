@@ -173,7 +173,8 @@ class TestShowFileHandler:
 
         bound_tracker.show_file.assert_not_awaited()
 
-    async def test_no_sink_raises(self, tmp_path: Path, filesystem_access: None, unbound_tracker: None) -> None:
+    @pytest.mark.usefixtures("unbound_tracker")
+    async def test_no_sink_raises(self, tmp_path: Path, filesystem_access: None) -> None:
         """Without a bound sink the handler reports that the client cannot display files."""
         target = tmp_path / "report.md"
         target.write_text("hello")
