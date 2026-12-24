@@ -350,7 +350,7 @@ The agent's working directory - used for terminal commands and reported to the m
 - **Resolution order:** thread override → legacy user-level directory → `WORKING_DIR` setting.
 - **Path normalization:** values you set are expanded to absolute paths on save (`~/x` becomes `/abs/x`); untouched defaults keep their raw form.
 - **Sub-agents** spawned within a thread share that thread's working directory - the same effective path is injected into their system prompts and tool calls.
-- Overrides **survive thread cloning**: `/new_thread_with_current_context` carries the working directory over together with messages and model preferences.
+- Overrides **survive thread cloning**: `/fork_thread` carries the working directory over together with messages and model preferences.
 
 ---
 

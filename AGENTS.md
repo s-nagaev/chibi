@@ -209,6 +209,10 @@ Tests are first-class code. All rules in sections 3.1–3.8 apply identically to
 - **File naming:** `tests/test_<module>.py`.
 - **No coverage threshold specified** — but every new feature must have at least one happy-path test and one edge-case/failure test.
 
+### 3.10 No Dead / Unreachable Code
+
+Unreachable or dead code (branches, variables, imports that can never execute or be used — e.g. an `else` branch guarded as unreachable by an earlier check) is prohibited. Remove it; do not leave it in place or comment it out. Reviewers must flag any dead code they find.
+
 ---
 
 ## 4. Tooling & Checks

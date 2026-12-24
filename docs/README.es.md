@@ -346,7 +346,7 @@ El directorio de trabajo del agente —usado para comandos de terminal e informa
 - **Orden de resolución:** anulación por hilo → directorio heredado de usuario → ajuste `WORKING_DIR`.
 - **Normalización de rutas:** los valores establecidos se expanden a rutas absolutas al guardarse (`~/x` pasa a ser `/abs/x`); los valores predeterminados sin modificar mantienen su forma original.
 - Los **subagentes** generados en un hilo comparten su directorio de trabajo: la misma ruta efectiva se inyecta en sus prompts del sistema y llamadas a herramientas.
-- Las anulaciones **sobreviven a la clonación de hilos**: `/new_thread_with_current_context` conserva el directorio de trabajo junto con los mensajes y las preferencias de modelo.
+- Las anulaciones **sobreviven a la clonación de hilos**: `/fork_thread` conserva el directorio de trabajo junto con los mensajes y las preferencias de modelo.
 
 ---
 

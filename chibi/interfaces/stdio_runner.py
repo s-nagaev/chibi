@@ -56,7 +56,7 @@ PROTOCOL_VERSION = 1
 COMMANDS = [
     "/reset",
     "/stop",
-    "/new_thread_with_current_context",
+    "/fork_thread",
     "/rename_thread",
     "/model",
     "/imagine",
@@ -1337,7 +1337,7 @@ class StdioRunner:
             and isinstance(message.get("model"), (str, type(None)))
         )
 
-    async def _handle_new_thread_with_current_context(
+    async def _handle_fork_thread(
         self, interface: StdioInterface, args: str, responses: list[str]
     ) -> None:
         """Clone a source thread's history into the request's (new) thread.
@@ -1345,7 +1345,7 @@ class StdioRunner:
         The request frame arrives on the destination thread's identity (the
         client minted the new thread id, mirroring how /reset arrives on the
         thread it resets); the source thread id is taken from the command
-        arguments: ``/new_thread_with_current_context <source_thread_id> [name]``.
+        arguments: ``/fork_thread <source_thread_id> [name]``.
         The clone re-keys the source conversation onto the destination bucket
         via :func:`chibi.services.user.clone_thread_messages`, which also
         registers the thread name.
@@ -1364,7 +1364,7 @@ class StdioRunner:
             interface.error_code = "invalid_argument"
             interface.error_message = (
                 f"Invalid source thread id: {raw_source!r}. "
-                "Usage: /new_thread_with_current_context <source_thread_id> [name]"
+                "Usage: /fork_thread <source_thread_id> [name]"
             )
             return
         if self._thread_requests.get(source, 0) > 0:
@@ -1568,8 +1568,8 @@ class StdioRunner:
                     await handle_reset(interface=interface)
                 elif command == "/stop":
                     await handle_stop(interface=interface)
-                elif command == "/new_thread_with_current_context":
-                    await self._handle_new_thread_with_current_context(
+                elif command in ("/fork_thread", "/new_thread_with_current_context"):
+                    await self._handle_fork_thread(
                         interface=interface, args=args, responses=responses
                     )
                 elif command == "/rename_thread":
