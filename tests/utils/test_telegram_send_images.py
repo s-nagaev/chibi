@@ -56,7 +56,9 @@ class TestSendImagesFromUrls:
         context = make_context()
         monkeypatch.setattr("chibi.utils.telegram.download_image", AsyncMock(return_value=b"img"))
 
-        await send_images(images=["http://example.com/1.png"], update=update, context=context)
+        result = await send_images(images=["http://example.com/1.png"], update=update, context=context)
+
+        assert result == []
 
         context.bot.send_media_group.assert_awaited_once()
         kwargs: dict[str, Any] = context.bot.send_media_group.await_args.kwargs

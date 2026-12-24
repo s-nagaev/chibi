@@ -150,6 +150,8 @@ Perintah ini ditujukan untuk dijalankan oleh frontend klien, bukan digunakan sec
 
 Klien dapat mendaftar model yang dapat dipilih melalui permintaan `models` dan menetapkan model per permintaan dengan field opsional `model` pada frame `request`; pemilihan model diterapkan pada thread sebelum prompt dijalankan, dan jawaban dikirim secara streaming selagi giliran masih berjalan.
 
+Klien yang mendeklarasikan kemampuan `media` menerima media yang dihasilkan oleh tool bawaan sebagai frame `attachment`. Gambar yang dihasilkan menyimpan path file tersimpannya di hasil tool (`images`), sehingga agen dapat memeriksanya dengan `analyze_image` atau meneruskannya kembali ke `generate_image` sebagai referensi di thread yang sama, bahkan saat akses filesystem nonaktif.
+
 ---
 ## 🚀 Quick start (Docker)
 

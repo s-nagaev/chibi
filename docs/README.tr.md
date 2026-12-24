@@ -150,6 +150,8 @@ Komut etkileşimli kullanım için değil, istemci arayüzü tarafından başlat
 
 İstemciler, `models` isteği aracılığıyla seçilebilir modelleri listeleyebilir ve `request` çerçevesindeki isteğe bağlı `model` alanıyla istek başına bir model sabitleyebilir; model seçimi, prompt çalıştırılmadan önce iş parçacığına uygulanır ve yanıtlar, tur devam ederken akış halinde iletilir. eklemez.
 
+`media` yeteneğini bildiren istemciler, yerleşik araçların ürettiği medyayı `attachment` çerçeveleri olarak alır. Üretilen bir görüntü, kaydedilen dosyasının yolunu araç sonucunda (`images`) korur; böylece ajan aynı iş parçacığında onu `analyze_image` ile inceleyebilir veya dosya sistemi erişimi kapalıyken bile `generate_image` aracına referans olarak geri verebilir.
+
 ---
 ## 🚀 Hızlı başlangıç (Docker)
 

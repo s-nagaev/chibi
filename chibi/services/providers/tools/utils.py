@@ -15,9 +15,10 @@ from loguru import logger
 
 from chibi.config import gpt_settings
 from chibi.constants import get_sub_executor_prompt
+from chibi.exceptions import AttachmentValidationError
 from chibi.interfaces.interface import UserInterface
 from chibi.interfaces.subagent_interface import SubagentInterface
-from chibi.models import AttachmentKind, Message, ModelsUnavailableError
+from chibi.models import AttachmentKind, AttachmentMeta, Message, ModelsUnavailableError
 from chibi.schemas.app import ChatResponseSchema, ModelChangeSchema
 from chibi.services.failover import (
     FailoverPair,
@@ -28,6 +29,7 @@ from chibi.services.failover import (
 )
 from chibi.services.providers.tools.exceptions import ToolException
 from chibi.storage.abstract import Database
+from chibi.storage.attachments import attachment_dir
 from chibi.storage.database import inject_database
 from chibi.utils.app import SingletonMeta
 from chibi.utils.dates import now_local
@@ -143,6 +145,46 @@ async def store_media(
         "delivered": False,
         "note": "Media was saved for the parent model to deliver; subagents cannot message the user.",
     }
+
+
+def media_meta_payload(meta: AttachmentMeta | dict[str, Any]) -> dict[str, Any]:
+    """Convert an attachment metadata item into a plain tool-result dict.
+
+    Pydantic objects must never reach a tool result: the provider layer
+    renders tool responses with ``json.dumps(default=str)``, which would turn
+    an ``AttachmentMeta`` into its repr instead of the documented keys.
+
+    Args:
+        meta: An ``AttachmentMeta`` returned by a delivering
+            ``interface.send_images`` call, or the plain dict produced by
+            :func:`store_media` on a detached interface.
+
+    Returns:
+        A plain JSON-serializable dict with the fixed key order ``path``,
+        ``filename``, ``mime_type``, ``size``, ``kind``, ``delivered``. A
+        ``store_media`` dict keeps ``delivered: False`` and its trailing
+        ``note``.
+    """
+    if isinstance(meta, AttachmentMeta):
+        return {
+            "path": meta.path,
+            "filename": meta.filename,
+            "mime_type": meta.mime_type,
+            "size": meta.size,
+            "kind": meta.kind,
+            "delivered": True,
+        }
+    payload: dict[str, Any] = {
+        "path": meta["path"],
+        "filename": meta["filename"],
+        "mime_type": meta["mime_type"],
+        "size": meta["size"],
+        "kind": meta["kind"],
+        "delivered": False,
+    }
+    if "note" in meta:
+        payload["note"] = meta["note"]
+    return payload
 
 
 async def deliver_or_store_media(
@@ -395,6 +437,64 @@ def is_remote_url(value: str) -> bool:
     return value.startswith(("http://", "https://"))
 
 
+def is_managed_media_path(interface: UserInterface | None, path: str) -> bool:
+    """Report whether a path belongs to this session's own managed media store.
+
+    The managed media store is the only local directory a model is allowed to
+    reference without ``gpt_settings.filesystem_access``: it only holds
+    artifacts the agent itself produced for the current session.
+
+    Args:
+        interface: Interface of the current tool invocation, or None when no
+            session identity travels with the call.
+        path: Raw path supplied by the model (absolute, relative or tilde).
+
+    Returns:
+        True only when the canonical path lies inside
+        ``<local_data_path>/media/<storage_id>/<thread_id>/`` of the
+        interface's own session. A missing session identity, an unsafe
+        storage id, a path in another thread or another storage, and a
+        symlink whose target resolves outside that directory all return
+        False.
+    """
+    if interface is None:
+        return False
+    try:
+        storage_id = str(interface.storage_id)
+        thread_id = int(interface.thread_id)
+    except (AttributeError, TypeError, ValueError):
+        return False
+    try:
+        media_dir = attachment_dir("media", storage_id, thread_id).resolve()
+        candidate = Path(path).expanduser().resolve()
+    except (AttachmentValidationError, OSError, RuntimeError, ValueError):
+        return False
+    if candidate == media_dir:
+        return False
+    return candidate.is_relative_to(media_dir)
+
+
+def resolve_existing_file(path_str: str) -> Path:
+    """Resolve a local path to an existing regular file without any access gate.
+
+    Only for callers that already established that the path may be read
+    (e.g. :func:`is_managed_media_path` or an enabled ``filesystem_access``).
+
+    Args:
+        path_str: Absolute, relative or tilde-expanded filesystem path.
+
+    Returns:
+        The fully resolved path to an existing regular file.
+
+    Raises:
+        ToolException: If the path does not point to an existing file.
+    """
+    path = Path(path_str).expanduser().resolve()
+    if not path.is_file():
+        raise ToolException(f"File not found: {path}")
+    return path
+
+
 def resolve_local_file(path_str: str) -> Path:
     """Resolve a tool-supplied local path to an existing file, gated by filesystem access.
 
@@ -413,10 +513,7 @@ def resolve_local_file(path_str: str) -> Path:
     """
     if not gpt_settings.filesystem_access:
         raise PermissionError("Filesystem access is disabled. Enable it (FILESYSTEM_ACCESS=true) to send local files.")
-    path = Path(path_str).expanduser().resolve()
-    if not path.is_file():
-        raise ToolException(f"File not found: {path}")
-    return path
+    return resolve_existing_file(path_str)
 
 
 async def read_local_file(path: Path) -> bytes:

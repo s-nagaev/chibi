@@ -10,6 +10,7 @@ from openai.types.shared_params import FunctionDefinition
 
 from chibi.config import gpt_settings, telegram_settings
 from chibi.interfaces.interface import UserInterface
+from chibi.models import AttachmentMeta
 from chibi.schemas.app import ModelChangeSchema
 from chibi.services.image_capabilities import (
     TOOL_ASPECT_OPTIONS,
@@ -24,6 +25,8 @@ from chibi.services.providers.tools.utils import (
     deliver_or_store_media,
     delivers_to_user,
     download,
+    is_managed_media_path,
+    media_meta_payload,
     require_delivering_interface,
     resolve_media_bytes,
     store_media,
@@ -219,6 +222,23 @@ def _validate_reference_limits(images: list[tuple[bytes, str]]) -> None:
             raise ToolException("Reference image exceeds the 10 MB size limit.")
 
 
+def _delivered_image_payloads(metas: object) -> list[dict[str, Any]]:
+    """Render the result of ``interface.send_images`` as tool-result dicts.
+
+    Args:
+        metas: Whatever ``interface.send_images`` returned. Test doubles and
+            non-attachment transports may return ``None`` or something that is
+            not a list.
+
+    Returns:
+        One plain dict per persisted attachment, in delivery order; an empty
+        list when nothing was returned or the value is unusable.
+    """
+    if not isinstance(metas, list):
+        return []
+    return [media_meta_payload(meta) for meta in metas if isinstance(meta, AttachmentMeta)]
+
+
 class GenerateImageTool(ChibiTool):
     register = True
     run_in_background_by_default = True
@@ -240,7 +260,12 @@ class GenerateImageTool(ChibiTool):
                 "or the global default instead of failing the call. "
                 "Reference images may be passed via reference_file_ids and/or reference_paths, but only models "
                 "with image-to-image support accept them; the call fails for models without image input support. "
-                "Allowed image formats: PNG, JPEG, WebP; maximum 10 reference images, 10 MB each."
+                "Allowed image formats: PNG, JPEG, WebP; maximum 10 reference images, 10 MB each. "
+                "The result reports each generated image with its saved path under 'images'. "
+                "Pass that path to analyze_image(absolute_path=...) to look at the image, or to "
+                "generate_image(reference_paths=[...]) to edit it or build on it. Do not send an image "
+                "that was already delivered to the user a second time: the 'delivered' flag tells "
+                "whether the user has already received it."
             ),
             parameters={
                 "type": "object",
@@ -286,7 +311,10 @@ class GenerateImageTool(ChibiTool):
                         "items": {"type": "string"},
                         "description": (
                             "Local filesystem paths of images to use as reference input (image-to-image). "
-                            "Optional. Requires filesystem access. May be combined with reference_file_ids."
+                            "Optional. Local paths outside this session's media store require filesystem access. "
+                            "May be combined with reference_file_ids. "
+                            "Accepts the 'path' returned by an earlier generate_image call to edit or build "
+                            "on a generated image."
                         ),
                     },
                 },
@@ -358,9 +386,11 @@ class GenerateImageTool(ChibiTool):
         cls._validate_image_input_support(provider_name=provider_name, model=model, provider=provider)
 
         if paths and not gpt_settings.filesystem_access:
-            raise ToolException(
-                "Filesystem access is disabled. Local reference image paths require filesystem_access to be enabled."
-            )
+            if any(not is_managed_media_path(interface, path_str) for path_str in paths):
+                raise ToolException(
+                    "Filesystem access is disabled. "
+                    "Local reference image paths require filesystem_access to be enabled."
+                )
 
         images: list[tuple[bytes, str]] = []
         for file_id in file_ids:
@@ -444,10 +474,16 @@ class GenerateImageTool(ChibiTool):
             **kwargs: Additional options injected by the tool runner.
 
         Returns:
-            Dict describing the operation outcome: a ``detail`` confirmation
-            after a direct delivery to the user, or the saved-file entries
-            with ``delivered: false`` when the caller cannot reach the user
-            (subagent context; the parent model delivers them itself).
+            Dict describing the operation outcome. After a direct delivery it
+            holds a ``detail`` confirmation and ``images``: one entry per
+            persisted attachment with ``path``, ``filename``, ``mime_type``,
+            ``size``, ``kind`` and ``delivered: True``; ``images`` is empty
+            when the transport persisted nothing. In a subagent context
+            (the caller cannot reach the user) the dict holds ``detail``,
+            ``images`` with ``delivered: False`` and a ``note`` per entry, and
+            a top-level ``delivered: False``. The returned ``path`` can be
+            passed to ``analyze_image(absolute_path=...)`` and back to
+            ``generate_image(reference_paths=[...])``.
 
         Raises:
             ToolException: If the monthly limit is reached, the selected provider or model
@@ -482,8 +518,11 @@ class GenerateImageTool(ChibiTool):
         )
 
         if delivers_to_user(interface):
-            await interface.send_images(images=generated_images)
-            return {"detail": "Image was successfully generated and sent to user."}
+            delivered = await interface.send_images(images=generated_images)
+            return {
+                "detail": "Image was successfully generated and sent to user.",
+                "images": _delivered_image_payloads(delivered),
+            }
 
         stored_images = []
         media_sources = cast(list[bytes | BytesIO | str], list(generated_images))
@@ -500,7 +539,7 @@ class GenerateImageTool(ChibiTool):
             )
         return {
             "detail": "Image was generated and saved for the parent model to deliver.",
-            "images": stored_images,
+            "images": [media_meta_payload(stored) for stored in stored_images],
             "delivered": False,
         }
 

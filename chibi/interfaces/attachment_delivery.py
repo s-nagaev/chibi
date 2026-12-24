@@ -24,6 +24,19 @@ from chibi.storage import attachments as attachment_storage
 _URL_SCHEMES = ("http://", "https://")
 
 
+def _is_url_payload(meta: AttachmentMeta) -> bool:
+    """Report whether the metadata points at a remote URL instead of a stored file.
+
+    Args:
+        meta: Attachment metadata to classify.
+
+    Returns:
+        True when the payload is a URL that was never written to the media
+        storage; False when it points at a persisted file.
+    """
+    return meta.path.startswith(_URL_SCHEMES)
+
+
 def attachment_frame_payload(meta: AttachmentMeta, caption: str | None = None) -> dict[str, Any]:
     """Build the wire payload of one attachment frame from its metadata.
 
@@ -40,7 +53,7 @@ def attachment_frame_payload(meta: AttachmentMeta, caption: str | None = None) -
         "mime_type": meta.mime_type,
         "filename": meta.filename,
         "size": meta.size,
-        "source": "url" if meta.path.startswith(_URL_SCHEMES) else "file",
+        "source": "url" if _is_url_payload(meta) else "file",
         "payload": meta.path,
         "caption": caption,
     }
@@ -206,12 +219,13 @@ class AttachmentDeliveryMixin:
         mime_type: str | None,
         kind: AttachmentKind,
         caption: str | None,
-    ) -> None:
+    ) -> AttachmentMeta | None:
         """Persist one media item and emit its attachment frame.
 
         The metadata is recorded on :attr:`media_attachments` even when the
         transport cannot deliver a frame right now, so history recovery via
-        ``get_attachments`` still sees the media.
+        ``get_attachments`` still sees the media. A URL that could not be
+        downloaded is delivered by URL alone, so nothing is saved on disk.
 
         Args:
             source: Raw bytes, a ``BytesIO`` buffer, an http(s) URL or a
@@ -220,10 +234,17 @@ class AttachmentDeliveryMixin:
             mime_type: Known MIME type hint.
             kind: Presentation kind of the media.
             caption: Optional display caption.
+
+        Returns:
+            The attachment metadata of the file that was saved, or None when
+            the item persisted nothing (a URL payload whose download failed).
         """
         meta = await self._attachment_meta(source, filename=filename, mime_type=mime_type, kind=kind)
         self.media_attachments.append(meta)
         await self._deliver_attachment_payload(attachment_frame_payload(meta, caption), meta)
+        if _is_url_payload(meta):
+            return None
+        return meta
 
     async def send_audio(
         self,
@@ -281,25 +302,35 @@ class AttachmentDeliveryMixin:
         """
         await self._deliver_media(video, filename=filename or title, mime_type=None, kind="video", caption=caption)
 
-    async def send_images(self, images: list[BytesIO] | list[str], reply: bool = True, **kwargs: Any) -> None:
+    async def send_images(
+        self, images: list[BytesIO] | list[str], reply: bool = True, **kwargs: Any
+    ) -> list[AttachmentMeta]:
         """Deliver images through the attachment path.
 
         When the transport cannot emit attachment frames the images fall
         back to :meth:`_send_images_fallback`, which keeps the pre-attachment
-        behavior of each transport.
+        behavior of each transport and persists nothing.
 
         Args:
             images: A list of image buffers or image URLs / local paths.
             reply: Whether to reply to the user's message; ignored on the
                 attachment path.
             **kwargs: Additional transport-specific arguments.
+
+        Returns:
+            The metadata of every image that was persisted, in the order the
+            images were delivered; an empty list when nothing was saved.
         """
         if not self._attachment_delivery_active():
             await self._send_images_fallback(images, **kwargs)
-            return
+            return []
         caption = kwargs.get("caption")
+        metas: list[AttachmentMeta] = []
         for image in images:
-            await self._deliver_media(image, filename=None, mime_type=None, kind="image", caption=caption)
+            meta = await self._deliver_media(image, filename=None, mime_type=None, kind="image", caption=caption)
+            if meta is not None:
+                metas.append(meta)
+        return metas
 
     async def send_document(
         self,

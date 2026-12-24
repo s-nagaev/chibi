@@ -155,6 +155,8 @@ class AttachmentMeta(BaseModel):
 
     The file itself lives in the backend attachment storage; instances hold
     only where the bytes are and how the client should present them. The
+    stored path is reported back to the agent in the media tool result, so
+    the model can inspect or re-use the saved file. As a message field the
     metadata never reaches an LLM payload: ``to_openai`` strips it together
     with the other transport-only fields, and the Anthropic/Google/Mistral
     converters build their payloads explicitly without it.

@@ -9,6 +9,7 @@ import pytest
 from chibi.config.gpt import GPTSettings
 from chibi.exceptions import ModelNotAllowedError
 from chibi.interfaces.interface import UserInterface
+from chibi.models import AttachmentMeta
 from chibi.schemas.app import ModelChangeSchema
 from chibi.services.bot import handle_image_generation
 from chibi.services.image_capabilities import ImageGenParams
@@ -364,7 +365,7 @@ class _FakeImagineInterface(UserInterface):
         """
         self.sent_messages.append(message)
 
-    async def send_images(self, images: Any, reply: bool = True, **kwargs: Any) -> None:
+    async def send_images(self, images: Any, reply: bool = True, **kwargs: Any) -> list[AttachmentMeta]:
         """Record an outgoing image batch.
 
         Args:
@@ -373,6 +374,7 @@ class _FakeImagineInterface(UserInterface):
             **kwargs: Ignored by the fake.
         """
         self.sent_images.append(images)
+        return []
 
     async def send_action_uploading_photo(self) -> None:
         """Accept the upload indicator ping used by the handler."""
