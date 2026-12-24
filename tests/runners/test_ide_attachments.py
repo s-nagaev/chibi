@@ -314,6 +314,97 @@ async def test_send_images_legacy_text_without_media_capability() -> None:
     assert responses == ["http://example.com/cat.png"]
 
 
+async def test_send_images_without_media_capability_returns_empty_list() -> None:
+    """The no-capability fallback persists nothing and returns an empty list."""
+    responses: list[str] = []
+    interface = StdioInterface(
+        42,
+        "hi",
+        {},
+        responses.append,
+        background_emit=None,
+        delta_emit=None,
+        attachment_emit=None,
+    )
+    assert await interface.send_images(["http://example.com/cat.png"]) == []
+    assert interface.media_attachments == []
+
+
+async def test_send_images_returns_persisted_metadata(attachment_dirs: Path) -> None:
+    """send_images returns the metadata of every image written to the media store."""
+    instance, output = runner()
+    await instance._handle_message(initialize(MEDIA_CAPABILITIES))
+    returned: list[list[AttachmentMeta]] = []
+
+    async def send_images(interface: StdioInterface) -> None:
+        buffer = BytesIO(b"png-bytes")
+        buffer.name = "chart.png"
+        returned.append(await interface.send_images([buffer]))
+
+    with patch("chibi.interfaces.stdio_runner.handle_user_prompt", make_prompt_calling(send_images)):
+        await run_request(instance, "req-meta", 42)
+        await wait_for_result(output, "req-meta")
+    await instance.drain_attachments()
+
+    metas = returned[0]
+    assert len(metas) == 1
+    stored = Path(metas[0].path)
+    assert stored.exists()
+    assert stored.read_bytes() == b"png-bytes"
+    assert metas[0].kind == "image"
+    assert metas[0].filename == "chart.png"
+
+
+async def test_deliver_media_returns_created_metadata(attachment_dirs: Path) -> None:
+    """_deliver_media hands back the metadata it recorded on the interface."""
+    instance, output = runner()
+    await instance._handle_message(initialize(MEDIA_CAPABILITIES))
+    captured: list[AttachmentMeta | None] = []
+
+    async def deliver(interface: StdioInterface) -> None:
+        meta = await interface._deliver_media(b"bytes", filename="note.txt", mime_type=None, kind="file", caption=None)
+        captured.append(meta)
+
+    with patch("chibi.interfaces.stdio_runner.handle_user_prompt", make_prompt_calling(deliver)):
+        await run_request(instance, "req-deliver", 42)
+        await wait_for_result(output, "req-deliver")
+    await instance.drain_attachments()
+
+    meta = captured[0]
+    assert meta is not None
+    assert Path(meta.path).exists()
+    assert meta.kind == "file"
+    assert meta.filename == "note.txt"
+
+
+async def test_scheduler_send_images_returns_persisted_metadata(attachment_dirs: Path) -> None:
+    """The scheduler mixin returns the metadata of the images it saved."""
+    instance, output = runner()
+    await instance._handle_message(initialize(MEDIA_CAPABILITIES))
+    instance._session_threads.add(42)
+    interface = StdioSchedulerInterface(
+        user_id=IDE_STORAGE_ID, storage_id=IDE_STORAGE_ID, chat_id=IDE_STORAGE_ID, thread_id=42
+    )
+    metas = await interface.send_images([BytesIO(b"img-bytes")])
+    await instance.drain_attachments()
+
+    assert len(metas) == 1
+    assert Path(metas[0].path).exists()
+    assert Path(metas[0].path).read_bytes() == b"img-bytes"
+    assert len(attachments_of(output)) == 1
+
+
+async def test_scheduler_send_images_without_media_capability_returns_empty_list(attachment_dirs: Path) -> None:
+    """The scheduler fallback persists nothing and returns an empty list."""
+    instance, _output = runner()
+    await instance._handle_message(initialize({"background_messages": True}))
+    interface = StdioSchedulerInterface(
+        user_id=IDE_STORAGE_ID, storage_id=IDE_STORAGE_ID, chat_id=IDE_STORAGE_ID, thread_id=42
+    )
+    assert await interface.send_images([BytesIO(b"img-bytes")]) == []
+    assert interface.media_attachments == []
+
+
 async def test_scheduler_attachment_frame_has_nullable_request_id(attachment_dirs: Path) -> None:
     """Scheduled-turn media rides the attachment path without a request id."""
     instance, output = runner()
@@ -593,9 +684,11 @@ async def test_url_fallback_attachment_when_download_fails(
 
     set_stdio_attachment_emitter(emitter)
     try:
-        await interface.send_images(["https://example.com/remote-image.png"])
+        metas = await interface.send_images(["https://example.com/remote-image.png"])
     finally:
         clear_stdio_attachment_emitter()
+    # The URL payload persisted nothing on disk, so no metadata is reported.
+    assert metas == []
     assert len(captured) == 1
     payload = captured[0]
     assert payload["source"] == "url"

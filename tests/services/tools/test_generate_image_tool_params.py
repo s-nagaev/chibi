@@ -50,6 +50,22 @@ def test_description_no_longer_claims_global_only() -> None:
     assert "degrade gracefully" in description
 
 
+def test_description_documents_returned_path_round_trip() -> None:
+    """The description teaches the returned path round-trip and the delivered flag."""
+    description = DEFINITION["description"]
+    assert "analyze_image(absolute_path=...)" in description
+    assert "generate_image(reference_paths=[...])" in description
+    assert "already delivered" in description
+    assert "'images'" in description
+
+
+def test_reference_paths_description_accepts_returned_path() -> None:
+    """The reference_paths parameter description accepts a path returned by generate_image."""
+    reference_description = PROPERTIES["reference_paths"]["description"]
+    assert "generate_image" in reference_description
+    assert "'path'" in reference_description
+
+
 @pytest.fixture
 def mock_interface() -> Mock:
     """Return a mock user interface with a fixed user id."""
@@ -94,7 +110,7 @@ async def test_per_call_params_reach_generate_image(mock_interface: Mock, thread
     """quality, resolution and aspect_ratio are threaded through to the service layer."""
     result = await _call(mock_interface, quality="high", resolution="2K", aspect_ratio="9:16")
 
-    assert result == {"detail": "Image was successfully generated and sent to user."}
+    assert result == {"detail": "Image was successfully generated and sent to user.", "images": []}
     threading_mock.assert_awaited_once_with(
         interface=mock_interface,
         provider_name=PROVIDER_NAME,
@@ -132,7 +148,7 @@ async def test_unknown_enum_values_pass_through_without_crash(
     """Values outside the enums are not rejected at the tool layer: they degrade later."""
     result = await _call(mock_interface, quality="ultra", resolution="9999x9999", aspect_ratio="7:11")
 
-    assert result == {"detail": "Image was successfully generated and sent to user."}
+    assert result == {"detail": "Image was successfully generated and sent to user.", "images": []}
     assert threading_mock.await_args is not None
     assert threading_mock.await_args.kwargs["quality"] == "ultra"
     assert threading_mock.await_args.kwargs["resolution"] == "9999x9999"

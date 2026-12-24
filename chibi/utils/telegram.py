@@ -39,6 +39,7 @@ from chibi.constants import (
     UserAction,
     UserContext,
 )
+from chibi.models import AttachmentMeta
 from chibi.utils.rich_message import RichMessageBuilder
 
 R = TypeVar("R")
@@ -574,7 +575,7 @@ async def send_images(
     images: list[str] | list[BytesIO],
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
-) -> None:
+) -> list[AttachmentMeta]:
     """Send a list of images to the user.
 
     String items are treated as http(s) URLs (downloaded first) or as local
@@ -589,6 +590,10 @@ async def send_images(
         images: A list of image URLs, local file paths or BytesIO objects.
         update: The incoming Telegram update.
         context: The update context.
+
+    Returns:
+        An empty list: images are uploaded to Telegram and nothing is saved to
+        the attachment storage.
 
     Raises:
         PermissionError: If a local path is supplied while filesystem access is disabled.
@@ -644,9 +649,10 @@ async def send_images(
                 buffer.name = path.name
                 local_buffers.append(buffer)
             await _send_image_buffers(images=local_buffers, update=update, context=context)
-        return None
+        return []
 
     await _send_image_buffers(images=images, update=update, context=context)
+    return []
 
 
 async def send_text_file(file_content: str, file_name: str, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

@@ -1,10 +1,16 @@
 import re
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fakeredis import FakeAsyncRedis
 
+import chibi.config  # noqa: F401
 from chibi.exceptions import AttachmentValidationError
+from chibi.interfaces.telegram_interface import TelegramInterface
+from chibi.interfaces.terminal_interface import TerminalInterface
 from chibi.models import AttachmentMeta, Message, User
 from chibi.storage import attachments as attachment_storage
 from chibi.storage.attachments import (
@@ -236,3 +242,25 @@ def test_kind_from_mime_classification() -> None:
     assert kind_from_mime("Video/MP4") == "video"
     assert kind_from_mime("image/heic") == "file"
     assert kind_from_mime("application/octet-stream") == "file"
+
+
+async def test_terminal_send_images_returns_empty_list() -> None:
+    """The terminal transport only prints, so it reports no persisted media."""
+    interface = TerminalInterface(user_id=1)
+
+    assert await interface.send_images(["https://example.com/cat.png"]) == []
+
+
+async def test_telegram_interface_send_images_returns_empty_list() -> None:
+    """Telegram uploads the images and keeps no local file, so the result is empty."""
+    update = SimpleNamespace(
+        update_id=1,
+        effective_chat=SimpleNamespace(id=1, type="private"),
+        effective_user=SimpleNamespace(id=1, username="tester", name="Tester"),
+        effective_message=None,
+    )
+    interface = TelegramInterface(cast(Any, update), MagicMock())
+    with patch("chibi.interfaces.telegram_interface.send_images", AsyncMock()) as send:
+        assert await interface.send_images(["https://example.com/cat.png"]) == []
+
+    send.assert_awaited_once()

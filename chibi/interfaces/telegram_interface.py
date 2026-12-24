@@ -10,6 +10,7 @@ from telegram.constants import ChatAction, ChatType
 from telegram.ext import ContextTypes
 
 from chibi.constants import AUDIO_UPLOAD_TIMEOUT, FILE_UPLOAD_TIMEOUT, GROUP_CHAT_TYPES
+from chibi.models import AttachmentMeta
 from chibi.utils.rich_message import RichMessageBuilder
 from chibi.utils.telegram import send_answer_message, send_images
 
@@ -399,15 +400,24 @@ class TelegramInterface(UserInterface):
             write_timeout=FILE_UPLOAD_TIMEOUT,
         )
 
-    async def send_images(self, images: list[BytesIO] | list[str], reply: bool = True, **kwargs: Any) -> None:
+    async def send_images(
+        self, images: list[BytesIO] | list[str], reply: bool = True, **kwargs: Any
+    ) -> list[AttachmentMeta]:
         """Sends a list of images to the Telegram chat.
+
+        The images are uploaded to Telegram and never persisted locally, so no
+        attachment metadata is produced.
 
         Args:
             images: A list of image data or paths to send.
             reply: Whether to reply to the user's message.
             **kwargs: Additional arguments for the image sending function.
+
+        Returns:
+            An empty list: nothing is saved to the attachment storage.
         """
         await send_images(images=images, update=self.update, context=self.context)
+        return []
 
     async def send_document(
         self,

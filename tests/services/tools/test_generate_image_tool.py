@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from chibi.config import gpt_settings
+from chibi.models import AttachmentMeta
 from chibi.services.providers.tools import media
 from chibi.services.providers.tools.exceptions import ToolException
 from chibi.services.providers.tools.media import (
@@ -16,6 +17,8 @@ from chibi.services.providers.tools.media import (
     GenerateImageTool,
     _normalize_reference_mime,
 )
+from chibi.services.providers.tools.schemas import ToolResponseSchema
+from chibi.services.providers.utils import escape_and_truncate
 
 PROVIDER_NAME = "Gemini"
 CONTENT_MODEL = "gemini-2.5-flash-image"
@@ -67,7 +70,7 @@ def generate_mock(mock_user: Mock, mock_storage: AsyncMock, monkeypatch: pytest.
     return generate
 
 
-async def call_tool(interface: Mock, **overrides: object) -> dict[str, str]:
+async def call_tool(interface: Mock, **overrides: object) -> dict[str, Any]:
     """Invoke GenerateImageTool.function with standard arguments.
 
     Args:
@@ -101,7 +104,7 @@ async def test_file_id_resolution_passes_bytes_and_mime(mock_interface: Mock, ge
     """A reference_file_id resolves to bytes plus MIME and reaches generate_image."""
     result = await call_tool(mock_interface, reference_file_ids=["abc123"])
 
-    assert result == {"detail": "Image was successfully generated and sent to user."}
+    assert result == {"detail": "Image was successfully generated and sent to user.", "images": []}
     generate_mock.assert_awaited_once_with(
         interface=mock_interface,
         provider_name=PROVIDER_NAME,
@@ -327,7 +330,7 @@ async def test_no_reference_input_skips_capability_checks(
 
     result = await call_tool(mock_interface, image_model="dall-e-3")
 
-    assert result == {"detail": "Image was successfully generated and sent to user."}
+    assert result == {"detail": "Image was successfully generated and sent to user.", "images": []}
     generate.assert_awaited_once_with(
         interface=mock_interface,
         provider_name=PROVIDER_NAME,
@@ -339,3 +342,73 @@ async def test_no_reference_input_skips_capability_checks(
         aspect_ratio=None,
     )
     get_user_mock.assert_not_awaited()
+
+
+def _attachment_meta(path: str) -> AttachmentMeta:
+    """Build an attachment meta as the delivering transport returns it.
+
+    Args:
+        path: Absolute path of the persisted attachment.
+
+    Returns:
+        The attachment metadata instance.
+    """
+    return AttachmentMeta(
+        path=path,
+        filename="generated_image_1.png",
+        mime_type="image/png",
+        size=2048,
+        kind="image",
+    )
+
+
+@pytest.mark.asyncio
+async def test_delivering_branch_reports_delivered_image_paths(mock_interface: Mock, generate_mock: AsyncMock) -> None:
+    """Metas returned by send_images surface as plain dicts with delivered: true."""
+    meta = _attachment_meta("/tmp/media/1/2/generated_image_1.png")
+    mock_interface.send_images = AsyncMock(return_value=[meta])
+
+    result = await call_tool(mock_interface)
+
+    assert result == {
+        "detail": "Image was successfully generated and sent to user.",
+        "images": [
+            {
+                "path": "/tmp/media/1/2/generated_image_1.png",
+                "filename": "generated_image_1.png",
+                "mime_type": "image/png",
+                "size": 2048,
+                "kind": "image",
+                "delivered": True,
+            }
+        ],
+    }
+    assert all(isinstance(item, dict) for item in result["images"])
+
+
+@pytest.mark.asyncio
+async def test_delivering_branch_skips_non_meta_items(mock_interface: Mock, generate_mock: AsyncMock) -> None:
+    """Non-AttachmentMeta entries in the send_images return are dropped, not crashed on."""
+    sentinel = object()
+    meta = _attachment_meta("/tmp/media/1/2/generated_image_2.png")
+    mock_interface.send_images = AsyncMock(return_value=[sentinel, "junk", meta])
+
+    result = await call_tool(mock_interface)
+
+    assert [item["path"] for item in result["images"]] == ["/tmp/media/1/2/generated_image_2.png"]
+
+
+@pytest.mark.asyncio
+async def test_delivering_result_survives_schema_and_logging(mock_interface: Mock, generate_mock: AsyncMock) -> None:
+    """The structured result survives ToolResponseSchema JSON and log escaping with the path intact."""
+    meta = _attachment_meta("/tmp/media/1/2/generated_image_1.png")
+    mock_interface.send_images = AsyncMock(return_value=[meta])
+    result = await call_tool(mock_interface)
+
+    response = ToolResponseSchema(tool_name="generate_image", status="ok", result=result)
+    dumped = response.model_dump_json()
+
+    assert "/tmp/media/1/2/generated_image_1.png" in dumped
+    assert '"delivered":true' in dumped
+    assert "AttachmentMeta" not in dumped
+    assert "/tmp/media/1/2/generated_image_1.png" in escape_and_truncate(result)

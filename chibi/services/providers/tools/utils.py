@@ -17,7 +17,7 @@ from chibi.config import gpt_settings
 from chibi.constants import get_sub_executor_prompt
 from chibi.interfaces.interface import UserInterface
 from chibi.interfaces.subagent_interface import SubagentInterface
-from chibi.models import AttachmentKind, Message, ModelsUnavailableError
+from chibi.models import AttachmentKind, AttachmentMeta, Message, ModelsUnavailableError
 from chibi.schemas.app import ChatResponseSchema, ModelChangeSchema
 from chibi.services.failover import (
     FailoverPair,
@@ -143,6 +143,46 @@ async def store_media(
         "delivered": False,
         "note": "Media was saved for the parent model to deliver; subagents cannot message the user.",
     }
+
+
+def media_meta_payload(meta: AttachmentMeta | dict[str, Any]) -> dict[str, Any]:
+    """Convert an attachment metadata item into a plain tool-result dict.
+
+    Pydantic objects must never reach a tool result: the provider layer
+    renders tool responses with ``json.dumps(default=str)``, which would turn
+    an ``AttachmentMeta`` into its repr instead of the documented keys.
+
+    Args:
+        meta: An ``AttachmentMeta`` returned by a delivering
+            ``interface.send_images`` call, or the plain dict produced by
+            :func:`store_media` on a detached interface.
+
+    Returns:
+        A plain JSON-serializable dict with the fixed key order ``path``,
+        ``filename``, ``mime_type``, ``size``, ``kind``, ``delivered``. A
+        ``store_media`` dict keeps ``delivered: False`` and its trailing
+        ``note``.
+    """
+    if isinstance(meta, AttachmentMeta):
+        return {
+            "path": meta.path,
+            "filename": meta.filename,
+            "mime_type": meta.mime_type,
+            "size": meta.size,
+            "kind": meta.kind,
+            "delivered": True,
+        }
+    payload: dict[str, Any] = {
+        "path": meta["path"],
+        "filename": meta["filename"],
+        "mime_type": meta["mime_type"],
+        "size": meta["size"],
+        "kind": meta["kind"],
+        "delivered": False,
+    }
+    if "note" in meta:
+        payload["note"] = meta["note"]
+    return payload
 
 
 async def deliver_or_store_media(

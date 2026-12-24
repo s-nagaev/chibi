@@ -330,13 +330,18 @@ class SubagentInterface(UserInterface):
         """
         raise NotImplementedError(_NOT_DELIVERABLE)
 
-    async def send_images(self, images: list[BytesIO] | list[str], reply: bool = True, **kwargs: Any) -> None:
+    async def send_images(
+        self, images: list[BytesIO] | list[str], reply: bool = True, **kwargs: Any
+    ) -> list[AttachmentMeta]:
         """Sends a list of images to the user. Always raises in sub-agent context.
 
         Args:
             images: A list of image data or paths to send.
             reply: Whether to reply to the user's message.
             **kwargs: Additional arguments for the image sending function.
+
+        Returns:
+            Never returns: the call raises before any delivery.
 
         Raises:
             NotImplementedError: Subagents cannot deliver to the user.
