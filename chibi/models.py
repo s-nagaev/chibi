@@ -176,6 +176,18 @@ class AttachmentMeta(BaseModel):
 # Chroma archival wrapper can read it without importing the service layer.
 COMPACTION_SEED_SOURCE = "compaction_seed"
 
+# Marker written into ``Message.source`` for every message a thread clone
+# writes into the destination thread. A fork reaches its parent's history
+# through the lineage recorded in ``User.thread_forks`` instead of owning a
+# copy of it, so its clones must not be archived: identical content in two
+# collections would double every search hit and shadow genuine results. The
+# Chroma archival wrapper reads this marker to skip the clone. Deliberately
+# distinct from ``COMPACTION_SEED_SOURCE`` so a cloned thread is never
+# mistaken for a compaction seed by the seed-only history check. Lives beside
+# ``Message`` (not in chibi.services.user) so the archival wrapper can read it
+# without importing the service layer.
+THREAD_FORK_CLONE_SOURCE = "thread_fork_clone"
+
 
 class Message(BaseModel):
     id: int = Field(default_factory=time.time_ns)
@@ -565,6 +577,16 @@ class ThreadUsageRecord(BaseModel):
     measured_at: float = Field(default_factory=time.time, description="Unix timestamp of the measurement.")
 
 
+class ThreadForkInfo(BaseModel):
+    """Fork lineage record linking a thread to the parent thread it was forked from."""
+
+    parent_thread_id: int = Field(description="ID of the thread this thread was forked from.")
+    boundary_message_id: int = Field(
+        description="Maximum original parent message ID visible to this fork at the moment of forking."
+    )
+    forked_at: float = Field(default_factory=time.time, description="Unix timestamp of the fork.")
+
+
 class ImageMeta(BaseModel):
     id: int = Field(default_factory=time.time_ns)
     expire_at: float
@@ -628,6 +650,9 @@ class User(BaseModel):
     thread_notes: dict[int, str] = Field(default_factory=dict)
     thread_usage: dict[int, ThreadUsageRecord] = Field(
         default_factory=dict, description="Thread ID to the last provider-measured prompt size recorded in it."
+    )
+    thread_forks: dict[int, ThreadForkInfo] = Field(
+        default_factory=dict, description="Thread ID to the fork lineage record linking the thread to its parent."
     )
 
     # Failure-aware cache for User.get_available_models, shared by every

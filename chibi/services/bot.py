@@ -23,11 +23,13 @@ from chibi.services.usage_cache import UsageCacheStore
 from chibi.services.user import (
     clone_thread_messages,
     delete_thread_from_map,
+    delete_thread_lineage,
     describe_image,
     generate_image,
     get_chibi_user,
     get_llm_chat_completion_answer,
     get_models_available,
+    get_thread_children,
     reset_chat_history,
     save_thread_name,
     set_active_model,
@@ -517,12 +519,25 @@ async def handle_drop_thread(interface: UserInterface, args: list[str] | None = 
         return None
 
     if not args or "confirm" not in args:
-        await interface.send_message(
-            message="⚠️ This will permanently delete this thread and all its messages. "
-            "Type `/drop_thread confirm` to proceed."
-        )
+        message = "⚠️ This will permanently delete this thread and all its messages. "
+        children = await get_thread_children(storage_id=interface.storage_id, thread_id=interface.thread_id)
+        if children:
+            message += (
+                f"This thread has {len(children)} fork(s) created from it. After deletion, "
+                "those forks' ancestor memory search may still surface this thread's archived "
+                "messages for up to 180 days, until automatic pruning removes them. "
+            )
+        message += "Type `/drop_thread confirm` to proceed."
+        await interface.send_message(message=message)
         return None
 
+    children = await get_thread_children(storage_id=interface.storage_id, thread_id=interface.thread_id)
+    if children:
+        await interface.send_message(
+            message=f"⚠️ This thread has {len(children)} fork(s) created from it. After deletion, "
+            "their ancestor memory search may still surface this thread's archived messages "
+            "for up to 180 days, until automatic pruning removes them."
+        )
     success = await interface.delete_thread()
     if not success:
         await interface.send_message(
@@ -533,4 +548,5 @@ async def handle_drop_thread(interface: UserInterface, args: list[str] | None = 
     await reset_chat_history(storage_id=interface.storage_id, thread_id=interface.thread_id)
     UsageCacheStore().invalidate(user_id=interface.storage_id, thread_id=interface.thread_id)
     await delete_thread_from_map(storage_id=interface.storage_id, thread_id=interface.thread_id)
+    await delete_thread_lineage(storage_id=interface.storage_id, thread_id=interface.thread_id)
     return None

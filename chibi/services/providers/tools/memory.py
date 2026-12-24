@@ -5,6 +5,7 @@ from openai.types.chat import ChatCompletionToolParam
 from openai.types.shared_params import FunctionDefinition
 
 from chibi.config import application_settings, gpt_settings
+from chibi.memory.abstract import LongConversationMemory, SearchScope
 from chibi.memory.chroma import memory
 from chibi.models import Message
 from chibi.services.events.cwd_events import cwd_tracker
@@ -21,6 +22,7 @@ from chibi.services.user import (
     deactivate_llm_skill,
     drop_tool_call_history,
     get_chibi_user,
+    get_thread_lineage,
     replace_thread_history,
     set_info,
     set_thread_notes,
@@ -362,11 +364,55 @@ class UnloadSkillTool(ChibiTool):
         return {"status": "ok"}
 
 
+async def _build_thread_scope_chain(
+    memory_instance: LongConversationMemory,
+    user_id: int,
+    thread_id: int,
+) -> list[SearchScope]:
+    """Collect the ancestor search scopes of a thread from its fork lineage.
+
+    Walks the lineage chain child → parent → grandparent … and turns every
+    ancestor into a scope: its collection name plus the fork boundary of the
+    descendant that forked from it, so the requesting thread sees an ancestor's
+    memory only up to the fork point. A thread that was never forked from
+    anything has no lineage record and yields an empty chain, which keeps its
+    original single-collection search behavior.
+
+    Args:
+        memory_instance: The long-term memory instance owning collection naming.
+        user_id: The storage ID of the user owning the threads; it names the
+            collections and keys the stored lineage records.
+        thread_id: The ID of the thread the search runs in.
+
+    Returns:
+        Ancestor scopes ordered nearest-first; empty when there is no lineage.
+    """
+    scopes: list[SearchScope] = []
+    visited: set[int] = {thread_id}
+    current_thread_id = thread_id
+    while True:
+        lineage = await get_thread_lineage(storage_id=user_id, thread_id=current_thread_id)
+        if lineage is None or lineage.parent_thread_id in visited:
+            break
+        visited.add(lineage.parent_thread_id)
+        scopes.append(
+            SearchScope(
+                collection=memory_instance._get_collection_name(user_id=user_id, thread_id=lineage.parent_thread_id),
+                boundary=lineage.boundary_message_id,
+            )
+        )
+        current_thread_id = lineage.parent_thread_id
+    return scopes
+
+
 class SearchInConversationHistoryTool(ChibiTool):
     """Tool to search through conversation history using semantic search.
 
     This tool allows the AI agent to search through past conversations
-    using natural language queries. Requires ChromaDB to be configured.
+    using natural language queries. The search covers the current thread and,
+    for a forked thread, the lineage of threads it was forked from, with each
+    ancestor visible only up to the fork point. Requires ChromaDB to be
+    configured.
 
     Attributes:
         register: Whether to register this tool (requires memory to be configured).
@@ -381,7 +427,10 @@ class SearchInConversationHistoryTool(ChibiTool):
         type="function",
         function=FunctionDefinition(
             name="search_in_conversation_history",
-            description="Search through your conversation history using semantic search.",
+            description=(
+                "Search through your conversation history using semantic search. The search covers the current "
+                "thread and its lineage: the threads it was forked from, visible only up to the fork point."
+            ),
             parameters={
                 "type": "object",
                 "properties": {
@@ -403,6 +452,9 @@ class SearchInConversationHistoryTool(ChibiTool):
     ) -> dict[str, Any]:
         """Search through conversation history.
 
+        The search runs in the current thread's collection and, when the thread
+        was forked, in the collections of its ancestors up to their fork points.
+
         Args:
             query: Natural language search query.
             limit: Maximum number of results (default from settings).
@@ -415,7 +467,8 @@ class SearchInConversationHistoryTool(ChibiTool):
             ToolException: If memory is not configured.
             ValueError: If user_id is not provided.
         """
-        if memory is None:
+        memory_instance = memory
+        if memory_instance is None:
             raise ToolException("Semantic memory is not configured.")
 
         user_id = kwargs.get("user_id")
@@ -427,11 +480,16 @@ class SearchInConversationHistoryTool(ChibiTool):
         # the injected caller_thread_id (an interface is not required).
         _, thread_id = resolve_session_context(**kwargs)
 
-        results = await memory.search(
+        scope_chain = await _build_thread_scope_chain(
+            memory_instance=memory_instance, user_id=user_id, thread_id=thread_id
+        )
+
+        results = await memory_instance.search(
             user_id=user_id,
             query=query,
             n_results=limit or application_settings.memory_search_limit,
             thread_id=thread_id,
+            scope_chain=scope_chain,
         )
 
         if not results:
