@@ -19,6 +19,8 @@ from chibi.services.providers.tools.utils import (
     resolve_session_context,
 )
 
+SHOW_FILE_TOOL_NAMES: frozenset[str] = frozenset({"show_file"})
+
 
 class ShowFileTool(ChibiTool):
     """Open an existing file on disk in the client's file viewer pane."""

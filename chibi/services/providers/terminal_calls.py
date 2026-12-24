@@ -36,6 +36,7 @@ from chibi.models import Message, MessageVisibility
 from chibi.schemas.app import ChatResponseSchema
 from chibi.services.providers.tools.common import AckSilentlyTool, SayTool
 from chibi.services.providers.tools.schemas import ToolCallSchema
+from chibi.services.providers.tools.show import SHOW_FILE_TOOL_NAMES
 
 SAY_TOOL_NAME = SayTool.name
 ACK_SILENTLY_TOOL_NAME = AckSilentlyTool.name
@@ -191,6 +192,12 @@ def offered_tools(
     turn that may legitimately speak to the user), this helper and the tests
     pinning the assumption are the places to revisit first.
 
+    The ``show_file`` tool obeys a second, capability-derived rule: it is
+    offered only when the interface carries ``supports_file_viewer`` (the
+    client declared the ``file_viewer`` capability at handshake). The
+    capability is read with ``getattr`` so interface-less turns and detached
+    sub-agent interfaces alike lose the tool.
+
     Args:
         tools: The candidate tool list in the caller's native format.
         interface: The user interface carried by the request, or None.
@@ -199,12 +206,21 @@ def offered_tools(
             Google ``Tool``).
 
     Returns:
-        The offered tool list: unchanged when the request carries a user
-        interface, otherwise the list minus the terminal tools.
+        The offered tool list: the terminal tools are removed when the request
+        carries no user interface, and ``show_file`` is removed unless the
+        interface declares file viewing support.
     """
-    if interface is not None:
-        return list(tools)
-    return [tool for tool in tools if name_of(tool) not in TERMINAL_TOOL_NAMES]
+    offers_terminal_tools = interface is not None
+    offers_show_file = bool(getattr(interface, "supports_file_viewer", False))
+    offered: list[T] = []
+    for tool in tools:
+        name = name_of(tool)
+        if not offers_terminal_tools and name in TERMINAL_TOOL_NAMES:
+            continue
+        if not offers_show_file and name in SHOW_FILE_TOOL_NAMES:
+            continue
+        offered.append(tool)
+    return offered
 
 
 # ---------------------------------------------------------------------------
