@@ -25,6 +25,7 @@ from google.genai.types import Candidate, Content, GenerateContentResponse, Part
 from google.genai.types import FunctionCall as GeminiFunctionCall
 from mistralai.client.models import FunctionCall as MistralFunctionCall
 from mistralai.client.models import ToolCall as MistralToolCall
+from openai.types.chat import ChatCompletionToolParam
 from openai.types.chat.chat_completion import ChatCompletion, Choice
 from openai.types.chat.chat_completion_message import ChatCompletionMessage
 from openai.types.chat.chat_completion_message_tool_call import (
@@ -1028,6 +1029,42 @@ class TestOfferedToolsHelper:
             definitions=definitions, interface=cast("UserInterface", bare_object_interface)
         )
         assert len(offered) == len(definitions)
+
+
+class TestShowFileOfferFilter:
+    """The show_file tool is offered only when the client can display files."""
+
+    @staticmethod
+    def _definitions() -> list[ChatCompletionToolParam]:
+        return [
+            {"type": "function", "function": {"name": "say", "parameters": {}}},
+            {"type": "function", "function": {"name": "ack_silently", "parameters": {}}},
+            {"type": "function", "function": {"name": "get_current_datetime", "parameters": {}}},
+            {"type": "function", "function": {"name": "show_file", "parameters": {}}},
+        ]
+
+    @staticmethod
+    def _names(offered: list[ChatCompletionToolParam]) -> list[str]:
+        return [definition["function"]["name"] for definition in offered]
+
+    def test_interface_without_capability_loses_show_file(self) -> None:
+        interface = cast("UserInterface", SimpleNamespace(delivers_to_user=True))
+        offered = offered_tool_definitions(definitions=self._definitions(), interface=interface)
+        assert self._names(offered) == ["say", "ack_silently", "get_current_datetime"]
+
+    def test_interface_with_capability_keeps_show_file(self) -> None:
+        interface = cast("UserInterface", SimpleNamespace(delivers_to_user=True, supports_file_viewer=True))
+        offered = offered_tool_definitions(definitions=self._definitions(), interface=interface)
+        assert self._names(offered) == ["say", "ack_silently", "get_current_datetime", "show_file"]
+
+    def test_subagent_interface_loses_show_file(self) -> None:
+        interface = cast("UserInterface", SimpleNamespace(delivers_to_user=False))
+        offered = offered_tool_definitions(definitions=self._definitions(), interface=interface)
+        assert "show_file" not in self._names(offered)
+
+    def test_interface_none_loses_show_file_and_terminal_tools(self) -> None:
+        offered = offered_tool_definitions(definitions=self._definitions(), interface=None)
+        assert self._names(offered) == ["get_current_datetime"]
 
 
 class TestLoopTrapRegression:
