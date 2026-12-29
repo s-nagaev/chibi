@@ -34,6 +34,7 @@ class StdioInterface(AttachmentDeliveryMixin, UserInterface, EditorContextProvid
         background_emit: Callable[[int, str, str | None, str | None, str | None], Any] | None = None,
         delta_emit: Callable[[str], Any] | None = None,
         attachment_emit: Callable[[dict[str, Any]], Any] | None = None,
+        supports_file_viewer: bool = False,
     ) -> None:
         """Initialize an IDE request interface.
 
@@ -51,6 +52,9 @@ class StdioInterface(AttachmentDeliveryMixin, UserInterface, EditorContextProvid
             attachment_emit: Optional callback delivering one attachment
                 frame payload while the client watches the turn live; present
                 only when the client declared the ``media`` capability.
+            supports_file_viewer: Whether the client declared the
+                ``file_viewer`` capability and can display files sent by the
+                ``show_file`` tool.
         """
         self._thread_id = thread_id
         self._prompt = prompt
@@ -59,6 +63,7 @@ class StdioInterface(AttachmentDeliveryMixin, UserInterface, EditorContextProvid
         self._background_emit = background_emit
         self._delta_emit = delta_emit
         self._attachment_emit = attachment_emit
+        self.supports_file_viewer = supports_file_viewer
         self._uploaded_attachments: list[AttachmentMeta] | None = None
         self._caption: str | None = None
         self._closed = False

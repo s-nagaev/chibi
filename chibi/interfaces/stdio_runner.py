@@ -33,6 +33,7 @@ from chibi.services.bot import (
     handle_user_prompt,
 )
 from chibi.services.events.cwd_events import cwd_tracker
+from chibi.services.events.show_file_events import show_file_tracker
 from chibi.services.events.subagent_events import subagent_tracker
 from chibi.services.events.thread_name_events import thread_name_tracker
 from chibi.services.events.tool_events import tool_event_tracker
@@ -410,12 +411,14 @@ class StdioRunner:
         self._thread_renames_enabled = False
         self._streaming_enabled = False
         self._media_enabled = False
+        self._show_file_enabled = False
         self._cwd_emitted_threads: set[int] = set()
         self._thread_name_emitted_threads: set[int] = set()
         self._session_threads: set[int] = set()
         self._cwd_emissions: set[asyncio.Task[None]] = set()
         self._thread_name_emissions: set[asyncio.Task[None]] = set()
         self._attachment_emissions: set[asyncio.Task[None]] = set()
+        self._show_file_emissions: set[asyncio.Task[None]] = set()
         self._subagent_requests: dict[int, _SubagentRequestState] = {}
         self._subagent_emissions: set[asyncio.Task[None]] = set()
         self._active_requests: dict[int, str] = {}
@@ -947,6 +950,64 @@ class StdioRunner:
         """Wait until every in-flight cwd_update emission task has finished."""
         if self._cwd_emissions:
             await asyncio.gather(*list(self._cwd_emissions), return_exceptions=True)
+
+    async def show_file(self, thread_id: int, path: str) -> None:
+        """Schedule one ``show_file`` frame for the client's viewer.
+
+        Sink callback invoked by
+        :data:`chibi.services.events.show_file_events.show_file_tracker` when
+        the ``show_file`` tool asks the client to display a file. Delivery is
+        fire-and-forget so a slow stdout never blocks tool execution; the
+        tracker awaits only this scheduling step. Nothing is scheduled when
+        the client did not declare the ``file_viewer`` capability.
+
+        Args:
+            thread_id: Thread that requested the file.
+            path: Absolute path of the file to display.
+        """
+        if not self._show_file_enabled:
+            return
+        try:
+            task = asyncio.get_running_loop().create_task(self._emit_show_file(thread_id, path))
+        except RuntimeError:
+            logger.debug("No running loop for a show_file on thread {}", thread_id)
+            return
+        self._show_file_emissions.add(task)
+        task.add_done_callback(self._show_file_emissions.discard)
+
+    async def _emit_show_file(self, thread_id: int, path: str) -> None:
+        """Write one ``show_file`` frame to stdout.
+
+        The owning request id is resolved from the active-request map with the
+        retained last-request fallback used by the tool event emitters; a
+        thread that never ran a request in this session sends a null id. Frame
+        fields are exactly ``type``, ``request_id``, ``thread_id`` and
+        ``path``. On a write failure the frame is logged and dropped.
+
+        Args:
+            thread_id: Thread that requested the file.
+            path: Absolute path of the file to display.
+        """
+        if not self._show_file_enabled:
+            return
+        request_id = self._active_requests.get(thread_id)
+        if request_id is None:
+            request_id = self._last_requests.get(thread_id)
+        frame: dict[str, Any] = {
+            "type": "show_file",
+            "request_id": request_id,
+            "thread_id": thread_id,
+            "path": path,
+        }
+        try:
+            await self._write(frame)
+        except Exception:
+            logger.exception("Failed to deliver a show_file frame for thread {}", thread_id)
+
+    async def drain_show_files(self) -> None:
+        """Wait until every in-flight show_file emission task has finished."""
+        if self._show_file_emissions:
+            await asyncio.gather(*list(self._show_file_emissions), return_exceptions=True)
 
     async def _emit_thread_renamed(self, thread_id: int, name: str) -> None:
         """Write one ``thread_renamed`` frame to stdout.
@@ -1523,6 +1584,7 @@ class StdioRunner:
             background_emit=background_emit,
             delta_emit=delta_emit,
             attachment_emit=attachment_emit,
+            supports_file_viewer=self._show_file_enabled,
         )
         interface.uploaded_attachments = uploaded_attachments
         self.begin_request(thread_id, request_id)
@@ -1733,6 +1795,10 @@ class StdioRunner:
                 self._media_enabled = capabilities.get("media") is True
                 if self._media_enabled:
                     logger.debug("client declared the media capability")
+                self._show_file_enabled = capabilities.get("file_viewer") is True
+                show_file_tracker.set_sink(self if self._show_file_enabled else None)
+                if self._show_file_enabled:
+                    logger.debug("client declared the file_viewer capability")
                 # Session-level scheduler delivery sink: registered at handshake
                 # so fired scheduler jobs (self/notify/failure) can reach this
                 # client as message frames outside any request context. The
@@ -1908,6 +1974,7 @@ class StdioRunner:
             tool_event_tracker.release(self)
             cwd_tracker.release(self)
             thread_name_tracker.release(self)
+            show_file_tracker.release(self)
             clear_stdio_delivery_emitter()
             clear_stdio_attachment_emitter()
             await self._shutdown_scheduler()
