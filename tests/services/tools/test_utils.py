@@ -11,7 +11,7 @@ import httpx
 import pytest
 from loguru import logger
 
-from chibi.models import ModelsUnavailableError, User
+from chibi.models import AttachmentMeta, ModelsUnavailableError, User
 from chibi.schemas.app import ChatResponseSchema, ModelChangeSchema, ModeratorsAnswer
 from chibi.services.providers.provider import Provider
 from chibi.services.providers.tools.cmd import RunCommandInTerminalTool
@@ -22,6 +22,7 @@ from chibi.services.providers.tools.utils import (
     _get_url,
     get_models_available_to_user,
     get_sub_agent_response,
+    media_meta_payload,
     resolve_session_context,
 )
 from chibi.services.user import set_thread_working_dir
@@ -345,3 +346,53 @@ class TestGetModelsAvailableToUser:
             result = await get_models_available_to_user(user_id=1)
 
         assert result == listing
+
+
+class TestMediaMetaPayload:
+    def test_attachment_meta_becomes_plain_dict_in_fixed_order(self) -> None:
+        """A delivering attachment meta renders as a plain dict with delivered: true."""
+        meta = AttachmentMeta(
+            path="/tmp/media/1/2/image.png",
+            filename="image.png",
+            mime_type="image/png",
+            size=4096,
+            kind="image",
+        )
+
+        payload = media_meta_payload(meta)
+
+        assert list(payload) == ["path", "filename", "mime_type", "size", "kind", "delivered"]
+        assert payload == {
+            "path": "/tmp/media/1/2/image.png",
+            "filename": "image.png",
+            "mime_type": "image/png",
+            "size": 4096,
+            "kind": "image",
+            "delivered": True,
+        }
+
+    def test_store_media_dict_keeps_undelivered_state_and_note(self) -> None:
+        """A store_media dict keeps delivered: false and its trailing note."""
+        stored: dict[str, Any] = {
+            "path": "/tmp/media/1/2/saved.mp3",
+            "filename": "saved.mp3",
+            "mime_type": "audio/mpeg",
+            "kind": "audio",
+            "size": 128,
+            "delivered": False,
+            "note": "Media was saved for the parent model to deliver.",
+        }
+
+        payload = media_meta_payload(stored)
+
+        assert list(payload) == ["path", "filename", "mime_type", "size", "kind", "delivered", "note"]
+        assert payload == {
+            "path": "/tmp/media/1/2/saved.mp3",
+            "filename": "saved.mp3",
+            "mime_type": "audio/mpeg",
+            "size": 128,
+            "kind": "audio",
+            "delivered": False,
+            "note": "Media was saved for the parent model to deliver.",
+        }
+        assert isinstance(payload, dict)

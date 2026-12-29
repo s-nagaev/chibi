@@ -21,6 +21,7 @@ repair round-trip, and fails loudly instead of letting a turn pass silently.
 """
 
 import json
+from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from json import JSONDecodeError
 from typing import Any, Literal, NamedTuple, TypeVar, cast
@@ -35,6 +36,7 @@ from chibi.models import Message, MessageVisibility
 from chibi.schemas.app import ChatResponseSchema
 from chibi.services.providers.tools.common import AckSilentlyTool, SayTool
 from chibi.services.providers.tools.schemas import ToolCallSchema
+from chibi.services.providers.tools.show import SHOW_FILE_TOOL_NAMES
 
 SAY_TOOL_NAME = SayTool.name
 ACK_SILENTLY_TOOL_NAME = AckSilentlyTool.name
@@ -190,6 +192,12 @@ def offered_tools(
     turn that may legitimately speak to the user), this helper and the tests
     pinning the assumption are the places to revisit first.
 
+    The ``show_file`` tool obeys a second, capability-derived rule: it is
+    offered only when the interface carries ``supports_file_viewer`` (the
+    client declared the ``file_viewer`` capability at handshake). The
+    capability is read with ``getattr`` so interface-less turns and detached
+    sub-agent interfaces alike lose the tool.
+
     Args:
         tools: The candidate tool list in the caller's native format.
         interface: The user interface carried by the request, or None.
@@ -198,12 +206,21 @@ def offered_tools(
             Google ``Tool``).
 
     Returns:
-        The offered tool list: unchanged when the request carries a user
-        interface, otherwise the list minus the terminal tools.
+        The offered tool list: the terminal tools are removed when the request
+        carries no user interface, and ``show_file`` is removed unless the
+        interface declares file viewing support.
     """
-    if interface is not None:
-        return list(tools)
-    return [tool for tool in tools if name_of(tool) not in TERMINAL_TOOL_NAMES]
+    offers_terminal_tools = interface is not None
+    offers_show_file = bool(getattr(interface, "supports_file_viewer", False))
+    offered: list[T] = []
+    for tool in tools:
+        name = name_of(tool)
+        if not offers_terminal_tools and name in TERMINAL_TOOL_NAMES:
+            continue
+        if not offers_show_file and name in SHOW_FILE_TOOL_NAMES:
+            continue
+        offered.append(tool)
+    return offered
 
 
 # ---------------------------------------------------------------------------
@@ -312,17 +329,21 @@ def background_work_pending(conversation: Sequence[Message]) -> bool:
     Returns:
         True when at least one background dispatch has no matching result.
     """
-    pending: set[str] = set()
+    pending: Counter[str] = Counter()
     for message in conversation:
         payload = _json_payload(message.content)
         if payload is None:
             continue
         if message.role == "tool" and payload.get("status") == _BACKGROUND_DISPATCH_STATUS:
-            pending.add(str(payload.get("tool_name")))
+            pending[str(payload.get("tool_name"))] += 1
         elif message.role == "user" and payload.get("type") == WAKE_TOOL_RESPONSE:
             tool_response = payload.get("tool_response")
             if isinstance(tool_response, dict):
-                pending.discard(str(tool_response.get("tool_name")))
+                tool_name = str(tool_response.get("tool_name"))
+                if pending[tool_name] > 0:
+                    pending[tool_name] -= 1
+                    if not pending[tool_name]:
+                        del pending[tool_name]
     return bool(pending)
 
 
@@ -661,14 +682,14 @@ def anthropic_forced_tool_choice(
     Hard-400 guard (recon C5, VERIFIED live both directions): legacy
     ``thinking.type = "enabled"`` combined with a forced choice is rejected by
     the API ("Thinking may not be enabled when tool_choice forces tool use"),
-    while adaptive thinking plus a forced choice is accepted. The repo sends
-    no thinking parameter today; if a future change adds one, this guard drops
-    the forced choice for legacy-enabled thinking instead of shipping the 400.
+    while adaptive thinking plus a forced choice is accepted. The guard drops
+    the forced choice whenever the request carries legacy-enabled thinking,
+    instead of shipping the 400.
 
     Args:
         interface: The user interface carried by the request, or None.
-        thinking: The request's thinking configuration, when the adapter sends
-            one (None today; see the no-thinking pin test).
+        thinking: The request's thinking configuration mapping when the
+            adapter sends one, or None when thinking is off the wire.
 
     Returns:
         The forced tool_choice dict, or None when forcing must not be applied.

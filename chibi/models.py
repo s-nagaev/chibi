@@ -4,7 +4,7 @@ import binascii
 import itertools
 import json
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Optional, cast
 
 from anthropic.types import (
@@ -155,6 +155,8 @@ class AttachmentMeta(BaseModel):
 
     The file itself lives in the backend attachment storage; instances hold
     only where the bytes are and how the client should present them. The
+    stored path is reported back to the agent in the media tool result, so
+    the model can inspect or re-use the saved file. As a message field the
     metadata never reaches an LLM payload: ``to_openai`` strips it together
     with the other transport-only fields, and the Anthropic/Google/Mistral
     converters build their payloads explicitly without it.
@@ -583,7 +585,7 @@ class TelegramFileMeta(BaseModel):
     file_size: int
     mime_type: str
     file_unique_id: str
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     short_description: str | None = None
     full_description: str | None = None
     text: str | None = None

@@ -2,6 +2,7 @@ import inspect
 import json
 import os
 import platform
+import sys
 from typing import Any, Callable, Coroutine, ParamSpec, Type, TypeAlias, TypeVar
 
 from anthropic.types import (
@@ -344,7 +345,9 @@ async def prepare_system_prompt(
         system_data = {
             "current_working_dir": user.get_effective_working_dir(session_thread_id),
             "platform": platform.platform(),
-            "shell": os.environ.get("SHELL", "unknown"),
+            "shell": os.path.basename(os.environ.get("COMSPEC", "cmd.exe"))
+            if sys.platform == "win32"
+            else os.environ.get("SHELL", "unknown"),
             "running_inside_container": application_settings.running_in_container,
         }
         if application_settings.running_in_container:

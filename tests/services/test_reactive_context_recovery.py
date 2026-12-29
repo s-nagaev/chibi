@@ -17,6 +17,7 @@ from loguru import logger
 
 from chibi.exceptions import ContextLengthExceededError, ServiceResponseError
 from chibi.interfaces.interface import UserInterface
+from chibi.models import AttachmentMeta
 from chibi.schemas.app import ChatResponseSchema, UsageSchema
 from chibi.services.context_measurement import SizeProvenance
 from chibi.services.lock_manager import LockManager
@@ -121,8 +122,10 @@ class _FakeInterface(UserInterface):
     ) -> None:
         return None
 
-    async def send_images(self, images: list[BytesIO] | list[str], reply: bool = True, **kwargs: Any) -> None:
-        return None
+    async def send_images(
+        self, images: list[BytesIO] | list[str], reply: bool = True, **kwargs: Any
+    ) -> list[AttachmentMeta]:
+        return []
 
     async def send_document(
         self,

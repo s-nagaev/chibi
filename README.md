@@ -153,6 +153,8 @@ behavior remains authoritative; the client adds no tool policy layer.
 
 Clients can enumerate the selectable models through the `models` request and pin a model per request with an optional `model` field on the `request` frame; the model selection applies to the thread before the prompt runs, and answers stream to the client while the turn is still running.
 
+Clients that declare the `media` capability receive media produced by the built-in tools as `attachment` frames. A generated image keeps the path of its saved file in the tool result (`images`), so the agent can inspect it with `analyze_image` or pass it back to `generate_image` as a reference in the same thread, even when filesystem access is off.
+
 ---
 
 ## 🚀 Quick start (Docker)

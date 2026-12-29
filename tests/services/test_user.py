@@ -638,3 +638,66 @@ def test_last_resort_fit_log_lists_tier_identities() -> None:
     assert "sweep_units=0 []" in line
     assert all("o" * 100 not in record for record in records)
     assert all("a" * 100 not in record for record in records)
+
+
+class TestToolResponseWakeDescription:
+    """The background tool-response wake must teach the model to deliver the result.
+
+    Regression for the overeager_ack incident: the wake description used to be
+    the bare string "background task is done", which read as a neutral status
+    note and licensed a silent ack of the only answer of the turn.
+    """
+
+    @pytest.mark.asyncio
+    async def test_tool_response_wake_carries_the_delivery_instruction(self) -> None:
+        """The built wake prompt states that the result is unseen and owed to the user."""
+        import json
+        from types import SimpleNamespace
+        from typing import Any, cast
+
+        from chibi.constants import TOOL_RESPONSE_WAKE_DESC
+        from chibi.schemas.app import ChatResponseSchema, UsageSchema
+        from chibi.services.user import get_llm_chat_completion_answer
+
+        provider = AsyncMock()
+        provider.get_chat_response.return_value = (
+            ChatResponseSchema(answer="ok", provider="test-provider", model="test-model", usage=UsageSchema()),
+            [],
+        )
+        fake_user = SimpleNamespace(
+            stt_provider=None,
+            get_active_llm_provider=lambda thread_id: provider,
+            get_active_llm_model=lambda thread_id: "test-model",
+            provider=provider,
+        )
+        db = AsyncMock()
+        db.get_or_create_user.return_value = fake_user
+        db.get_conversation_messages.return_value = []
+
+        interface = SimpleNamespace(user_data="Telegram user", storage_id=1, thread_id=0)
+        tool_message = cast(
+            Any,
+            SimpleNamespace(
+                tool_name="delegate_task",
+                model_dump=lambda: {"tool_name": "delegate_task"},
+            ),
+        )
+
+        await get_llm_chat_completion_answer.__wrapped__(
+            db,
+            1,
+            cast(Any, interface),
+            tool_message=tool_message,
+        )
+
+        payload = json.loads(provider.get_chat_response.await_args.kwargs["messages"][-1].content)
+        assert payload["type"] == "tool response"
+        assert payload["desc"] == TOOL_RESPONSE_WAKE_DESC
+        normalized = " ".join(payload["desc"].split())
+        assert "the user has NOT seen it" in normalized
+        assert "the user is owed this result now" in normalized
+        assert "deliver a concise summary of tool_response below via say()" in normalized
+        # The payload structure the validator parses stays untouched.
+        assert payload["tool_name"] == "delegate_task"
+        assert payload["tool_response"] == {"tool_name": "delegate_task"}
+        assert "datetime_now" in payload

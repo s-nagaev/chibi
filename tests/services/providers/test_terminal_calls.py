@@ -25,6 +25,7 @@ from google.genai.types import Candidate, Content, GenerateContentResponse, Part
 from google.genai.types import FunctionCall as GeminiFunctionCall
 from mistralai.client.models import FunctionCall as MistralFunctionCall
 from mistralai.client.models import ToolCall as MistralToolCall
+from openai.types.chat import ChatCompletionToolParam
 from openai.types.chat.chat_completion import ChatCompletion, Choice
 from openai.types.chat.chat_completion_message import ChatCompletionMessage
 from openai.types.chat.chat_completion_message_tool_call import (
@@ -34,6 +35,7 @@ from openai.types.chat.chat_completion_message_tool_call import (
 from openai.types.responses import ResponseFunctionToolCall
 
 import chibi.services.providers.tools  # noqa: F401  (side effect: primes chibi.config)
+from chibi.constants import TOOL_RESPONSE_WAKE_DESC
 from chibi.exceptions import SilentTurnError
 from chibi.interfaces.interface import UserInterface
 from chibi.models import Message, User
@@ -41,6 +43,7 @@ from chibi.services.providers.gemini_native import Gemini
 from chibi.services.providers.mistralai_native import MistralAI
 from chibi.services.providers.moonshotai import MoonshotAI
 from chibi.services.providers.openai import OpenAI as ChibiOpenAI
+from chibi.services.providers.provider import GeneratedContent
 from chibi.services.providers.terminal_calls import (
     TERMINAL_TOOL_NAMES,
     background_work_pending,
@@ -68,7 +71,7 @@ def _tool_response_wake(tool_name: str = "delegate_task") -> str:
     return json.dumps(
         {
             "type": "tool response",
-            "desc": "background task is done",
+            "desc": TOOL_RESPONSE_WAKE_DESC,
             "tool_name": tool_name,
             "tool_response": {"tool_name": tool_name, "status": "ok", "result": {}},
             "datetime_now": "2026-10-20 12:00:00 UTC+0000",
@@ -600,6 +603,18 @@ def _anthropic_message(
     )
 
 
+def _generated(message: AnthropicMessage) -> GeneratedContent:
+    """Wrap a response message in the generation result envelope.
+
+    Args:
+        message: The aggregated response message the mocked generation returns.
+
+    Returns:
+        The envelope ``_generate_content`` hands to the turn handler.
+    """
+    return GeneratedContent(message=message, forced_tool_choice_sent=False)
+
+
 class TestAnthropicLoop:
     """The Anthropic native path, including the empty-text-block rule (R2)."""
 
@@ -608,7 +623,9 @@ class TestAnthropicLoop:
         from chibi.services.providers.anthropic import Anthropic
 
         provider = Anthropic(token=TEST_TOKEN)
-        generate_mock = AsyncMock(return_value=_anthropic_message("thinking", [("say", {"text": "Anthropic answer"})]))
+        generate_mock = AsyncMock(
+            return_value=_generated(_anthropic_message("thinking", [("say", {"text": "Anthropic answer"})]))
+        )
         conversation: list[Message] = [Message(role="user", content="Hi")]
 
         registry_patch, _ = _forbid_terminal_dispatch()
@@ -643,7 +660,9 @@ class TestAnthropicLoop:
         from chibi.services.providers.anthropic import Anthropic
 
         provider = Anthropic(token=TEST_TOKEN)
-        generate_mock = AsyncMock(return_value=_anthropic_message("absorbing the tool result", [("ack_silently", {})]))
+        generate_mock = AsyncMock(
+            return_value=_generated(_anthropic_message("absorbing the tool result", [("ack_silently", {})]))
+        )
         wake = _tool_response_wake()
         conversation: list[Message] = _conversation_with_delivered_answer(wake)
 
@@ -677,7 +696,7 @@ class TestAnthropicLoop:
         from chibi.services.providers.anthropic import Anthropic
 
         provider = Anthropic(token=TEST_TOKEN)
-        generate_mock = AsyncMock(return_value=_anthropic_message(None, [("ack_silently", {})]))
+        generate_mock = AsyncMock(return_value=_generated(_anthropic_message(None, [("ack_silently", {})])))
         wake = _tool_response_wake()
         conversation: list[Message] = _conversation_with_delivered_answer(wake)
 
@@ -1029,6 +1048,42 @@ class TestOfferedToolsHelper:
         assert len(offered) == len(definitions)
 
 
+class TestShowFileOfferFilter:
+    """The show_file tool is offered only when the client can display files."""
+
+    @staticmethod
+    def _definitions() -> list[ChatCompletionToolParam]:
+        return [
+            {"type": "function", "function": {"name": "say", "parameters": {}}},
+            {"type": "function", "function": {"name": "ack_silently", "parameters": {}}},
+            {"type": "function", "function": {"name": "get_current_datetime", "parameters": {}}},
+            {"type": "function", "function": {"name": "show_file", "parameters": {}}},
+        ]
+
+    @staticmethod
+    def _names(offered: list[ChatCompletionToolParam]) -> list[str]:
+        return [definition["function"]["name"] for definition in offered]
+
+    def test_interface_without_capability_loses_show_file(self) -> None:
+        interface = cast("UserInterface", SimpleNamespace(delivers_to_user=True))
+        offered = offered_tool_definitions(definitions=self._definitions(), interface=interface)
+        assert self._names(offered) == ["say", "ack_silently", "get_current_datetime"]
+
+    def test_interface_with_capability_keeps_show_file(self) -> None:
+        interface = cast("UserInterface", SimpleNamespace(delivers_to_user=True, supports_file_viewer=True))
+        offered = offered_tool_definitions(definitions=self._definitions(), interface=interface)
+        assert self._names(offered) == ["say", "ack_silently", "get_current_datetime", "show_file"]
+
+    def test_subagent_interface_loses_show_file(self) -> None:
+        interface = cast("UserInterface", SimpleNamespace(delivers_to_user=False))
+        offered = offered_tool_definitions(definitions=self._definitions(), interface=interface)
+        assert "show_file" not in self._names(offered)
+
+    def test_interface_none_loses_show_file_and_terminal_tools(self) -> None:
+        offered = offered_tool_definitions(definitions=self._definitions(), interface=None)
+        assert self._names(offered) == ["get_current_datetime"]
+
+
 class TestLoopTrapRegression:
     """The centrepiece loop-trap regression (recon C7, plan recon 13.6).
 
@@ -1100,8 +1155,8 @@ class TestLoopTrapRegression:
         from chibi.services.providers.anthropic import Anthropic
 
         provider = Anthropic(token=TEST_TOKEN)
-        say_response = _anthropic_message("thinking", [("say", {"text": "2 + 2 = 4."})])
-        ack_response = _anthropic_message("semantically reasonable ack", [("ack_silently", {})])
+        say_response = _generated(_anthropic_message("thinking", [("say", {"text": "2 + 2 = 4."})]))
+        ack_response = _generated(_anthropic_message("semantically reasonable ack", [("ack_silently", {})]))
         generate_mock = AsyncMock(side_effect=[say_response] + [ack_response] * 9)
         wake = _tool_response_wake()
         conversation: list[Message] = [Message(role="user", content=wake)]

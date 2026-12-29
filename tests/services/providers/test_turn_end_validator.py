@@ -34,6 +34,7 @@ from openai.types.chat.chat_completion_message_tool_call import (
 )
 
 import chibi.services.providers.tools  # noqa: F401  (side effect: primes chibi.config)
+from chibi.constants import TOOL_RESPONSE_WAKE_DESC
 from chibi.exceptions import SilentTurnError
 from chibi.interfaces.interface import UserInterface
 from chibi.models import FunctionSchema, Message, ToolSchema, User
@@ -41,6 +42,7 @@ from chibi.services.providers.gemini_native import Gemini
 from chibi.services.providers.mistralai_native import MistralAI
 from chibi.services.providers.moonshotai import MoonshotAI
 from chibi.services.providers.openai import OpenAI as ChibiOpenAI
+from chibi.services.providers.provider import GeneratedContent
 from chibi.services.providers.terminal_calls import (
     REPAIR_NUDGE_TYPE,
     background_work_pending,
@@ -274,13 +276,52 @@ class TestWakeAndPendingDetection:
         result_wake = json.dumps(
             {
                 "type": "tool response",
-                "desc": "background task is done",
+                "desc": TOOL_RESPONSE_WAKE_DESC,
                 "tool_name": "delegate_task",
                 "tool_response": {"tool_name": "delegate_task", "status": "ok", "result": {}},
             }
         )
         conversation = [
             Message(role="tool", content=dispatch, tool_call_id="t1"),
+            Message(role="user", content=result_wake),
+        ]
+        assert background_work_pending(conversation) is False
+
+    def test_two_background_dispatches_and_one_wake_stay_pending(self) -> None:
+        # Regression: the pending set keyed by tool name collapsed concurrent
+        # same-name dispatches, so the first result wake wrongly cleared all
+        # of them and licensed an overeager ack.
+        dispatch = json.dumps({"tool_name": "delegate_task", "status": "tool is running in background", "result": {}})
+        result_wake = json.dumps(
+            {
+                "type": "tool response",
+                "desc": TOOL_RESPONSE_WAKE_DESC,
+                "tool_name": "delegate_task",
+                "tool_response": {"tool_name": "delegate_task", "status": "ok", "result": {}},
+            }
+        )
+        conversation = [
+            Message(role="tool", content=dispatch, tool_call_id="t1"),
+            Message(role="tool", content=dispatch, tool_call_id="t2"),
+            Message(role="user", content=result_wake),
+        ]
+        assert background_work_pending(conversation) is True
+
+    def test_more_wakes_than_dispatches_never_go_negative(self) -> None:
+        # The clamp keeps the counter at zero: a duplicate result wake for an
+        # already-answered dispatch must not resurrect a pending count.
+        dispatch = json.dumps({"tool_name": "delegate_task", "status": "tool is running in background", "result": {}})
+        result_wake = json.dumps(
+            {
+                "type": "tool response",
+                "desc": TOOL_RESPONSE_WAKE_DESC,
+                "tool_name": "delegate_task",
+                "tool_response": {"tool_name": "delegate_task", "status": "ok", "result": {}},
+            }
+        )
+        conversation = [
+            Message(role="tool", content=dispatch, tool_call_id="t1"),
+            Message(role="user", content=result_wake),
             Message(role="user", content=result_wake),
         ]
         assert background_work_pending(conversation) is False
@@ -655,10 +696,11 @@ class TestValidatorReachesEverySeam:
         from chibi.services.providers.anthropic import Anthropic
 
         provider = Anthropic(token=TEST_TOKEN)
+        empty_report = GeneratedContent(message=_anthropic_message(None), forced_tool_choice_sent=False)
         generate_mock = AsyncMock(
             side_effect=[
-                _anthropic_message(None),
-                _anthropic_message(None),
+                empty_report,
+                empty_report,
                 AssertionError("repair cap exceeded"),
             ]
         )
