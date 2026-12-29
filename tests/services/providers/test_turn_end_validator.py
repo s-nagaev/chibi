@@ -42,6 +42,7 @@ from chibi.services.providers.gemini_native import Gemini
 from chibi.services.providers.mistralai_native import MistralAI
 from chibi.services.providers.moonshotai import MoonshotAI
 from chibi.services.providers.openai import OpenAI as ChibiOpenAI
+from chibi.services.providers.provider import GeneratedContent
 from chibi.services.providers.terminal_calls import (
     REPAIR_NUDGE_TYPE,
     background_work_pending,
@@ -695,10 +696,11 @@ class TestValidatorReachesEverySeam:
         from chibi.services.providers.anthropic import Anthropic
 
         provider = Anthropic(token=TEST_TOKEN)
+        empty_report = GeneratedContent(message=_anthropic_message(None), forced_tool_choice_sent=False)
         generate_mock = AsyncMock(
             side_effect=[
-                _anthropic_message(None),
-                _anthropic_message(None),
+                empty_report,
+                empty_report,
                 AssertionError("repair cap exceeded"),
             ]
         )
