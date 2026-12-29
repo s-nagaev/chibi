@@ -577,7 +577,9 @@ class SchedulerInterface(UserInterface):
                 write_timeout=FILE_UPLOAD_TIMEOUT,
             )
 
-    async def send_images(self, images: list[BytesIO] | list[str], reply: bool = True, **kwargs: Any) -> None:
+    async def send_images(
+        self, images: list[BytesIO] | list[str], reply: bool = True, **kwargs: Any
+    ) -> list[AttachmentMeta]:
         """Sends a list of images to the Telegram chat and thread fixed in the job context.
 
         String items are treated as http(s) URLs (downloaded first) or as local
@@ -600,6 +602,10 @@ class SchedulerInterface(UserInterface):
                 reply to.
             **kwargs: Additional arguments for the image sending function.
 
+        Returns:
+            An empty list: images are uploaded to Telegram and nothing is saved
+            to the attachment storage.
+
         Raises:
             PermissionError: If a local path is supplied while filesystem access is disabled.
             ToolException: If a local path does not point to an existing file.
@@ -608,7 +614,7 @@ class SchedulerInterface(UserInterface):
             logger.bind(user_id=self._user_id).warning(
                 f"SchedulerInterface: send_images called with an empty list for {self.chat_data}; nothing to send."
             )
-            return
+            return []
 
         await self._send_chat_action(ChatAction.UPLOAD_PHOTO)
         bot = await _get_scheduler_bot()
@@ -651,9 +657,10 @@ class SchedulerInterface(UserInterface):
                     buffer.name = path.name
                     local_buffers.append(buffer)
                 await self._send_image_buffers(images=local_buffers, bot=bot, message_thread_id=message_thread_id)
-            return
+            return []
 
         await self._send_image_buffers(images=images, bot=bot, message_thread_id=message_thread_id)
+        return []
 
     async def send_document(
         self,

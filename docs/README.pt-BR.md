@@ -150,6 +150,8 @@ O comando deve ser iniciado pelo cliente, não usado interativamente. O Chibi é
 
 Os clientes podem enumerar os modelos selecionáveis por meio da requisição `models` e fixar um modelo por requisição com o campo opcional `model` no frame `request`; a seleção do modelo é aplicada à thread antes de o prompt ser executado, e as respostas chegam em streaming enquanto o turno ainda está em execução.
 
+Os clientes que declaram a capacidade `media` recebem a mídia produzida pelas ferramentas integradas como frames `attachment`. Uma imagem gerada mantém no resultado da ferramenta o caminho do arquivo salvo (`images`), então o agente pode inspecioná-la com `analyze_image` ou passá-la de volta para `generate_image` como referência na mesma thread, mesmo com o acesso ao sistema de arquivos desativado.
+
 ---
 ## 🚀 Começo rápido (Docker)
 

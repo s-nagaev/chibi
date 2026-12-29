@@ -12,6 +12,7 @@ from openai.types.shared_params import FunctionDefinition
 
 from chibi.config import application_settings
 from chibi.interfaces.subagent_interface import SubagentInterface
+from chibi.models import AttachmentMeta
 from chibi.schemas.app import ChatResponseSchema, ModelChangeSchema
 from chibi.services.providers.terminal_calls import offered_tools
 from chibi.services.providers.tools import media
@@ -221,6 +222,9 @@ class TestGenerateImageUniformBranch:
         assert len(result["images"]) == 1
         saved = result["images"][0]
         assert saved["delivered"] is False
+        assert isinstance(saved, dict)
+        assert "note" in saved
+        assert list(saved) == ["path", "filename", "mime_type", "size", "kind", "delivered", "note"]
         assert Path(saved["path"]).exists()
         assert Path(saved["path"]).read_bytes() == b"png-bytes"
 
@@ -247,8 +251,51 @@ class TestGenerateImageUniformBranch:
         }
         result = await media.GenerateImageTool.function(**arguments)
 
-        assert result == {"detail": "Image was successfully generated and sent to user."}
+        assert result == {"detail": "Image was successfully generated and sent to user.", "images": []}
         interface.send_images.assert_awaited_once_with(images=["https://example.com/image.png"])
+
+    @pytest.mark.asyncio
+    async def test_user_context_reports_delivered_paths(self, generate_patches: AsyncMock) -> None:
+        """Metas returned by send_images reach the result as plain delivered dicts."""
+        interface = Mock()
+        interface.user_id = 1
+        interface.delivers_to_user = True
+        meta = AttachmentMeta(
+            path="/tmp/media/1/42/generated_image_1.png",
+            filename="generated_image_1.png",
+            mime_type="image/png",
+            size=512,
+            kind="image",
+        )
+        interface.send_images = AsyncMock(return_value=[meta])
+        generate_patches.return_value = ["https://example.com/image.png"]
+
+        arguments: dict[str, Any] = {
+            "provider": "Gemini",
+            "image_model": "gemini-image",
+            "prompt": "a cat",
+            "user_id": 1,
+            "caller_model": "m",
+            "caller_provider": "p",
+            "caller_storage_id": 99,
+            "caller_thread_id": 42,
+            "interface": interface,
+        }
+        result = await media.GenerateImageTool.function(**arguments)
+
+        assert result == {
+            "detail": "Image was successfully generated and sent to user.",
+            "images": [
+                {
+                    "path": "/tmp/media/1/42/generated_image_1.png",
+                    "filename": "generated_image_1.png",
+                    "mime_type": "image/png",
+                    "size": 512,
+                    "kind": "image",
+                    "delivered": True,
+                }
+            ],
+        }
 
 
 class TestParentOnlyGuards:
