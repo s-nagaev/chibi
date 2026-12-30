@@ -598,3 +598,15 @@ def test_default_image_model_is_a_live_nano_banana_model() -> None:
     capability = get_capability("Gemini", Gemini.default_image_model)
     assert capability is not None
     assert capability.family == "gemini-nano-banana-2.1"
+
+
+@pytest.mark.parametrize(
+    ("model_name", "expected"),
+    [
+        ("models/gemini-nano-banana-2.1", True),
+        ("models/gemini-3.8-flash-image", True),
+        ("models/gemini-3.8-flash", False),
+    ],
+)
+def test_is_image_ready_model_recognizes_banana_models(model_name: str, expected: bool) -> None:
+    assert Gemini.is_image_ready_model(model_name) is expected
