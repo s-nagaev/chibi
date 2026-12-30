@@ -101,3 +101,10 @@ async def test_minimax_context_overflow_bad_request_raises_context_length_exceed
         )
 
     assert mock_client.messages.create.await_count == 1
+
+
+def test_chat_ready_models_are_not_restricted_to_minimax_named_ids() -> None:
+    """Model ids without the literal "MiniMax" substring are chat-ready on this provider."""
+    assert Minimax.model_name_keywords == []
+    assert Minimax.is_chat_ready_model("abab6.5s-chat") is True
+    assert Minimax.is_chat_ready_model("MiniMax-M3") is True
