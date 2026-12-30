@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - **MiniMax model listing no longer hides models whose ids lack the literal "MiniMax" substring.** The keyword whitelist required every model id to contain "MiniMax" (case-sensitive), so endpoint models without it were dropped and only the hardcoded fallback list was left; with the whitelist removed the endpoint listing is served in full, while the global `MODELS_WHITELIST` / `MODELS_BLACKLIST` still apply as usual.
 
+### Changed
+- **MiniMax defaults moved to `MiniMax-M3.1-Flash`.** The vendor deprecated `MiniMax-M3`, so the chat default, the moderation default and the hardcoded model-listing fallback now point at `MiniMax-M3.1-Flash`.
+- **MiniMax music generation removed.** The vendor no longer offers the music endpoint, so the provider's music code path and its `generate_music_via_minimax` tool (already disabled) were deleted instead of left as dead code.
+
 ## [1.23.0] - 2026-12-30
 
 ### Added

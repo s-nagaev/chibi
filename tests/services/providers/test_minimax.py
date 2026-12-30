@@ -108,3 +108,10 @@ def test_chat_ready_models_are_not_restricted_to_minimax_named_ids() -> None:
     assert Minimax.model_name_keywords == []
     assert Minimax.is_chat_ready_model("abab6.5s-chat") is True
     assert Minimax.is_chat_ready_model("MiniMax-M3") is True
+    assert Minimax.is_chat_ready_model("MiniMax-M3.1-Flash") is True
+
+
+def test_default_models_are_minimax_m31_flash() -> None:
+    """Chat and moderation defaults point at the vendor's current default model."""
+    assert Minimax.default_model == "MiniMax-M3.1-Flash"
+    assert Minimax.default_moderation_model == "MiniMax-M3.1-Flash"
