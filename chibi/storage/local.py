@@ -5,6 +5,7 @@ from pathlib import Path
 
 from loguru import logger
 
+from chibi.config import gpt_settings
 from chibi.models import Message, User
 from chibi.storage.abstract import Database
 
@@ -76,25 +77,45 @@ class LocalStorage(Database):
         await self.save_user(user_refreshed)
 
     async def get_messages(self, user: User, thread_id: int = 0) -> list[dict[str, str]]:
+        """Read the stored history of a thread.
+
+        When messages are kept forever (``messages_ttl == 0``), records that
+        still carry a past ``expire_at`` from an earlier finite configuration
+        are returned as well: under an eternal-storage setting their expiry is
+        void.
+
+        Args:
+            user: The user whose history is read.
+            thread_id: The thread identifier (0 for the main thread).
+
+        Returns:
+            The messages of the thread as raw role/content dicts.
+        """
         user_refreshed = await self.get_or_create_user(user_id=user.id)
-        current_time = time.time()
 
         if thread_id:
             messages = user_refreshed.thread_messages_map.get(thread_id, [])
         else:
             messages = user_refreshed.messages
 
-        msgs = [
-            msg.model_dump(exclude={"expire_at", "id"})
-            for msg in messages
-            if msg.expire_at is None or msg.expire_at > current_time
-        ]
-        return msgs
+        if gpt_settings.messages_ttl == 0:
+            kept_messages = messages
+        else:
+            current_time = time.time()
+            kept_messages = [msg for msg in messages if msg.expire_at is None or msg.expire_at > current_time]
+
+        return [msg.model_dump(exclude={"expire_at", "id"}) for msg in kept_messages]
 
     async def drop_messages(self, user: User, thread_id: int = 0) -> None:
+        """Delete the stored messages of a thread.
+
+        Args:
+            user: The user whose messages are deleted.
+            thread_id: The thread identifier (0 for the main thread).
+        """
         user_refreshed = await self.get_or_create_user(user_id=user.id)
         if thread_id:
-            user_refreshed.thread_messages_map[thread_id] = []
+            user_refreshed.thread_messages_map.pop(thread_id, None)
         else:
             user_refreshed.messages = []
         await self.save_user(user_refreshed)

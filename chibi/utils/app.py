@@ -145,13 +145,19 @@ def log_application_settings() -> None:
         else SETTING_UNSET
     )
 
+    messages_ttl_display = (
+        "forever (0)"
+        if gpt_settings.max_conversation_age_minutes == 0
+        else f"{gpt_settings.max_conversation_age_minutes} minutes"
+    )
+
     messages = [
         "<magenta> General Settings </magenta>".center(90, "="),
         f"Application is initialized in the {mode} mode using {storage} storage.",
         f"Proxy is {proxy}",
         "<magenta> LLM Settings </magenta>".center(90, "="),
         f"Bot name is <cyan>{telegram_settings.bot_name}</cyan>",
-        f"Messages TTL: <cyan>{gpt_settings.max_conversation_age_minutes} minutes</cyan>",
+        f"Messages TTL: <cyan>{messages_ttl_display}</cyan>",
         f"Maximum conversation history size: <cyan>{gpt_settings.max_history_tokens}</cyan> tokens",
         f"Maximum answer size: <cyan>{gpt_settings.max_tokens}</cyan> tokens",
         f"Images generation limit: <cyan>{gpt_settings.image_generations_monthly_limit}</cyan>",

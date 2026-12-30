@@ -1,10 +1,14 @@
+import json as json_module
+import pickle
 from typing import cast
 
 import pytest
 from fakeredis import FakeAsyncRedis
 from freezegun import freeze_time
 
-from chibi.models import Message, SelectedModel, User
+from chibi.config import gpt_settings
+from chibi.models import Message, SelectedModel, ThreadUsageRecord, User
+from chibi.services.user import purge_thread
 from chibi.storage.database import Database
 from chibi.storage.local import LocalStorage
 from chibi.storage.redis import RedisStorage
@@ -111,7 +115,10 @@ async def test_drop_messages(storage: Database) -> None:
 
 
 @freeze_time("2025-01-01 00:00:00")
-async def test_messages_with_ttl(storage: Database) -> None:
+async def test_messages_with_ttl(storage: Database, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Messages written under a finite TTL expire and stop being readable."""
+    monkeypatch.setattr(gpt_settings, "max_conversation_age_minutes", 360)
+
     user_id = 123
     user = await storage.get_or_create_user(user_id)
 
@@ -256,3 +263,139 @@ async def test_legacy_message_without_visibility_reads_back_visible(storage: Dat
         stored = [msg for msg in data["messages"] if msg.get("content") == "legacy"]
         assert len(stored) == 1
         assert "visibility" not in stored[0]
+
+
+@freeze_time("2025-01-01 00:00:00")
+async def test_messages_with_ttl_zero_never_expire(storage: Database) -> None:
+    """A message written with ttl=0 carries no expiration on either backend."""
+    user_id = 150
+    user = await storage.get_or_create_user(user_id)
+    message = Message(role="user", content="Forever")
+
+    await storage.add_message(user=user, message=message, ttl=0, thread_id=0)
+
+    if isinstance(storage, RedisStorage):
+        assert await storage.redis.pttl(f"user:{user_id}:message:{message.id}") == -1
+    else:
+        local = cast(LocalStorage, storage)
+        with open(local._get_storage_filename(user_id), "rb") as f:
+            data = pickle.load(f)
+        assert data["messages"][0]["expire_at"] is None
+
+    with freeze_time("2026-01-01 00:00:00"):
+        messages = await storage.get_messages(user=user, thread_id=0)
+        assert [msg["content"] for msg in messages] == ["Forever"]
+
+
+@freeze_time("2025-01-01 00:00:00")
+async def test_local_read_bypasses_past_expire_at_under_ttl_zero(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    """Under ttl=0 the local read ignores legacy expirations; under a finite TTL it does not."""
+    storage = LocalStorage(storage_path=str(tmp_path))
+    user = await storage.get_or_create_user(151)
+    await storage.add_message(user=user, message=Message(role="user", content="Resurrected"), ttl=60, thread_id=0)
+
+    monkeypatch.setattr(gpt_settings, "max_conversation_age_minutes", 360)
+    with freeze_time("2025-01-01 01:00:00"):
+        assert await storage.get_messages(user=user, thread_id=0) == []
+
+    monkeypatch.setattr(gpt_settings, "max_conversation_age_minutes", 0)
+    with freeze_time("2025-01-01 01:00:00"):
+        messages = await storage.get_messages(user=user, thread_id=0)
+        assert [msg["content"] for msg in messages] == ["Resurrected"]
+
+
+async def test_persist_sweep_clears_only_message_key_expirations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The startup sweep persists message keys and leaves non-message keys and expired-free keys alone."""
+    monkeypatch.setattr(gpt_settings, "max_conversation_age_minutes", 0)
+    storage = RedisStorage(url="redis://localhost")
+    storage.redis = FakeAsyncRedis()
+
+    await storage.redis.set("user:1:message:1", json_module.dumps({"role": "user", "content": "a"}))
+    await storage.redis.expire("user:1:message:1", 60)
+    await storage.redis.set("user:1:thread:2:message:3", json_module.dumps({"role": "user", "content": "b"}))
+    await storage.redis.expire("user:1:thread:2:message:3", 60)
+    await storage.redis.set("user:1:usage", "not-a-message")
+    await storage.redis.expire("user:1:usage", 60)
+
+    await storage._persist_message_keys()
+
+    assert await storage.redis.pttl("user:1:message:1") == -1
+    assert await storage.redis.pttl("user:1:thread:2:message:3") == -1
+    assert await storage.redis.pttl("user:1:usage") > 0
+
+    await storage._persist_message_keys()
+    assert await storage.redis.pttl("user:1:message:1") == -1
+
+
+async def test_persist_sweep_skipped_under_finite_ttl(monkeypatch: pytest.MonkeyPatch) -> None:
+    """With a finite configured TTL the sweep is a no-op: message keys keep their expirations."""
+    monkeypatch.setattr(gpt_settings, "max_conversation_age_minutes", 360)
+    storage = RedisStorage(url="redis://localhost")
+    storage.redis = FakeAsyncRedis()
+
+    await storage.redis.set("user:1:message:1", json_module.dumps({"role": "user", "content": "a"}))
+    await storage.redis.expire("user:1:message:1", 60)
+
+    await storage._persist_message_keys()
+
+    assert await storage.redis.pttl("user:1:message:1") > 0
+
+
+async def test_purge_thread_removes_messages_and_all_settings(storage: Database) -> None:
+    """purge_thread deletes the thread messages and every per-thread settings mapping."""
+    user_id = 152
+    thread_id = 7
+    user = await storage.get_or_create_user(user_id)
+    await storage.add_message(user=user, message=Message(role="user", content="Bye"), thread_id=thread_id)
+    user.thread_names[thread_id] = "Name"
+    user.thread_notes[thread_id] = "Note"
+    user.thread_working_dirs[thread_id] = "/tmp/project"
+    user.thread_selected_llm[thread_id] = SelectedModel(name="m", provider_name="p")
+    user.thread_selected_image_model[thread_id] = SelectedModel(name="m", provider_name="p")
+    user.thread_selected_video_model[thread_id] = SelectedModel(name="m", provider_name="p")
+    user.thread_usage[thread_id] = ThreadUsageRecord(prompt_tokens=1, model="m", message_count=1)
+    await storage.save_user(user)
+
+    await purge_thread.__wrapped__(storage, storage_id=user_id, thread_id=thread_id)
+
+    user_after = await storage.get_or_create_user(user_id)
+    assert await storage.get_messages(user=user_after, thread_id=thread_id) == []
+    if isinstance(storage, LocalStorage):
+        assert thread_id not in user_after.thread_messages_map
+    thread_mappings = (
+        user_after.thread_names,
+        user_after.thread_notes,
+        user_after.thread_working_dirs,
+        user_after.thread_selected_llm,
+        user_after.thread_selected_image_model,
+        user_after.thread_selected_video_model,
+        user_after.thread_usage,
+    )
+    for mapping in thread_mappings:
+        assert thread_id not in mapping
+
+
+async def test_purge_thread_is_safe_for_unknown_thread(storage: Database) -> None:
+    """purge_thread on a thread id that never existed completes without raising."""
+    await purge_thread.__wrapped__(storage, storage_id=153, thread_id=42)
+
+
+def test_config_default_messages_ttl_is_zero() -> None:
+    """The shipped default keeps messages forever (0 minutes = no expiration)."""
+    assert type(gpt_settings).model_fields["max_conversation_age_minutes"].default == 0
+
+
+@freeze_time("2025-01-01 00:00:00")
+async def test_local_drop_messages_removes_empty_thread_entry(tmp_path) -> None:
+    """Dropping a thread's messages removes its (empty) entry from the local thread map."""
+    storage = LocalStorage(storage_path=str(tmp_path))
+    user = await storage.get_or_create_user(154)
+    await storage.add_message(user=user, message=Message(role="user", content="Bye"), ttl=60, thread_id=9)
+
+    await storage.drop_messages(user=user, thread_id=9)
+
+    refreshed = await storage.get_or_create_user(154)
+    assert 9 not in refreshed.thread_messages_map
+    assert await storage.get_messages(user=refreshed, thread_id=9) == []

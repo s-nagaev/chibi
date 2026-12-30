@@ -89,7 +89,14 @@ class GPTSettings(BaseSettings):
     moderation_provider: str | None = Field(default=None)
     moderation_model: str | None = Field(default=None)
 
-    max_conversation_age_minutes: int = Field(default=360)
+    max_conversation_age_minutes: int = Field(
+        default=0,
+        description=(
+            "How long (in minutes) a chat message stays in the stored history before it expires. "
+            "0 keeps messages forever: they never expire and messages stored earlier under a "
+            "finite value become permanent on the next start."
+        ),
+    )
     reactive_context_recovery: bool = Field(
         default=True,
         description=(
