@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **`/new_thread_with_current_context` is renamed to `/fork_thread`.** The old command name keeps working as a hidden alias (accepted by both the Telegram bot and the IDE transport) but is no longer advertised in command lists, help or docs.
+- **`/drop_thread` without a thread id answers with a warning.** Instead of a confusing failure the command explains that a thread id is required and changes nothing.
+
+### Added
+- **`/reset` and `/drop_thread` ask for confirmation before deleting anything.** Both destructive commands now go through an explicit confirm step: the bot asks first, and the deletion happens only after the user confirms.
+- **Deleting a thread clears its vector data too.** The new `delete_thread_data` backend removes a thread's Chroma collections (both internal and external) together with its messages, so nothing is left behind after `/drop_thread`.
+
 ### Added
 - **Anthropic-compatible providers can show their thinking.** The `ANTHROPIC_THINKING_BUDGET` setting requests thinking blocks from those providers, and thinking is on by default with a 10000-token budget: the thoughts are logged and delivered to clients the same way the thoughts of the other providers already are, and the budget is kept within the model's output limit. Set `ANTHROPIC_THINKING_BUDGET=0` to disable thinking.
 - **Desktop clients can open a file in their viewer on request.** A new `show_file` tool takes a path and asks the connected client to display that existing file, offering the tool only to stdio clients that declared the `file_viewer` capability at handshake and delivering the request as a `show_file` frame that carries the request, thread and path. Without a client that can display files the tool answers with a clear error.

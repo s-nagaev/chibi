@@ -1,4 +1,4 @@
-{"type": "ready", "protocol_version": 1, "server": {"name": "chibi", "version": "1.0.0"}, "capabilities": {"commands": ["/reset", "/stop", "/new_thread_with_current_context", "/rename_thread", "/model", "/imagine", "/info", "/help", "/quit", "/exit"], "models": true, "media": true}}
+{"type": "ready", "protocol_version": 1, "server": {"name": "chibi", "version": "1.0.0"}, "capabilities": {"commands": ["/reset", "/stop", "/fork_thread", "/rename_thread", "/model", "/imagine", "/info", "/help", "/quit", "/exit"], "models": true, "media": true}}
 {"type": "status", "request_id": "01HXY9K7TOOLEVT", "state": "running"}
 {"type": "tool_event", "request_id": "01HXY9K7TOOLEVT", "phase": "start", "name": "read_file", "subagent_name": null, "args": {"file_path": "/tmp/notes.md"}}
 {"type": "tool_event", "request_id": "01HXY9K7TOOLEVT", "phase": "end", "name": "read_file", "subagent_name": null, "ok": true, "result_preview": "# Notes\n\nThe deploy pipeline runs on tag push."}

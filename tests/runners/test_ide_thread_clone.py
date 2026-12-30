@@ -1,4 +1,4 @@
-"""Tests for IDE transport thread cloning (/new_thread_with_current_context) and rename_thread."""
+"""Tests for IDE transport thread cloning (/fork_thread) and rename_thread."""
 
 import asyncio
 from pathlib import Path
@@ -126,7 +126,7 @@ class TestCloneCommandAdvertisement:
     """Capabilities and help advertising for the clone command."""
 
     @pytest.mark.asyncio
-    async def test_capabilities_advertise_new_thread_with_current_context(self) -> None:
+    async def test_capabilities_advertise_fork_thread(self) -> None:
         """The clone command is advertised in capabilities.commands after handshake."""
         recorder = OutputRecorder()
         runner = StdioRunner()
@@ -134,11 +134,11 @@ class TestCloneCommandAdvertisement:
             await runner._handle_message({"type": "initialize", "protocol_version": 1})
 
         ready = next(frame for frame in recorder.frames if frame.get("type") == "ready")
-        assert "/new_thread_with_current_context" in ready["capabilities"]["commands"]
-        assert "/new_thread_with_current_context" in COMMANDS
+        assert "/fork_thread" in ready["capabilities"]["commands"]
+        assert "/fork_thread" in COMMANDS
 
     @pytest.mark.asyncio
-    async def test_help_lists_new_thread_with_current_context(self) -> None:
+    async def test_help_lists_fork_thread(self) -> None:
         """/help output includes the clone command."""
         recorder = OutputRecorder()
         runner = StdioRunner()
@@ -147,7 +147,40 @@ class TestCloneCommandAdvertisement:
 
         result = terminal_frame(recorder, "help-clone")
         assert result["type"] == "result"
-        assert "/new_thread_with_current_context" in result["content"]
+        assert "/fork_thread" in result["content"]
+
+    @pytest.mark.asyncio
+    async def test_old_command_name_still_dispatches_as_hidden_alias(self) -> None:
+        """/new_thread_with_current_context still works but is not advertised."""
+        source_history = [Message(role="user", content="message-0")]
+
+        async def fake_thread_messages(storage_id: int, thread_id: int) -> list[Message]:
+            if storage_id == IDE_STORAGE_ID and thread_id == SOURCE_THREAD:
+                return list(source_history)
+            return []
+
+        recorder = OutputRecorder()
+        runner = StdioRunner()
+        clone_mock = AsyncMock(return_value=1)
+        with (
+            patch.object(runner, "_write", recorder),
+            patch("chibi.interfaces.stdio_runner._get_thread_messages", new=fake_thread_messages),
+            patch("chibi.interfaces.stdio_runner.clone_thread_messages", clone_mock),
+        ):
+            await run_to_completion(
+                runner, recorder, request("clone-alias", f"/new_thread_with_current_context {SOURCE_THREAD}")
+            )
+
+        clone_mock.assert_awaited_once()
+        assert terminal_frame(recorder, "clone-alias")["type"] == "result"
+        # Hidden alias: the old name must not appear in advertised commands or help.
+        assert "/new_thread_with_current_context" not in COMMANDS
+        help_recorder = OutputRecorder()
+        help_runner = StdioRunner()
+        with patch.object(help_runner, "_write", help_recorder):
+            await run_to_completion(help_runner, help_recorder, request("help-alias", "/help"))
+        result = terminal_frame(help_recorder, "help-alias")
+        assert "/new_thread_with_current_context" not in result["content"]
 
 
 class TestCloneHappyPath:
@@ -178,7 +211,7 @@ class TestCloneHappyPath:
             patch("chibi.interfaces.stdio_runner.clone_thread_messages", clone_mock),
         ):
             await run_to_completion(
-                runner, recorder, request("clone-ok", f"/new_thread_with_current_context {SOURCE_THREAD} My Clone")
+                runner, recorder, request("clone-ok", f"/fork_thread {SOURCE_THREAD} My Clone")
             )
 
         clone_mock.assert_awaited_once_with(
@@ -213,7 +246,7 @@ class TestCloneHappyPath:
             patch("chibi.interfaces.stdio_runner.clone_thread_messages", clone_mock),
         ):
             await run_to_completion(
-                runner, recorder, request("clone-default", f"/new_thread_with_current_context {SOURCE_THREAD}")
+                runner, recorder, request("clone-default", f"/fork_thread {SOURCE_THREAD}")
             )
 
         clone_mock.assert_awaited_once_with(
@@ -238,7 +271,7 @@ class TestCloneErrorPaths:
         recorder = OutputRecorder()
         runner = StdioRunner()
         clone_mock = AsyncMock()
-        prompt = f"/new_thread_with_current_context {raw_source}".strip()
+        prompt = f"/fork_thread {raw_source}".strip()
         with (
             patch.object(runner, "_write", recorder),
             patch("chibi.interfaces.stdio_runner.clone_thread_messages", clone_mock),
@@ -265,7 +298,7 @@ class TestCloneErrorPaths:
             patch("chibi.interfaces.stdio_runner.clone_thread_messages", clone_mock),
         ):
             await run_to_completion(
-                runner, recorder, request("clone-empty", f"/new_thread_with_current_context {SOURCE_THREAD}")
+                runner, recorder, request("clone-empty", f"/fork_thread {SOURCE_THREAD}")
             )
 
         error = terminal_frame(recorder, "clone-empty")
@@ -292,7 +325,7 @@ class TestCloneErrorPaths:
             patch("chibi.interfaces.stdio_runner.clone_thread_messages", clone_mock),
         ):
             await run_to_completion(
-                runner, recorder, request("clone-collide", f"/new_thread_with_current_context {SOURCE_THREAD} X")
+                runner, recorder, request("clone-collide", f"/fork_thread {SOURCE_THREAD} X")
             )
 
         error = terminal_frame(recorder, "clone-collide")
@@ -317,7 +350,7 @@ class TestCloneErrorPaths:
             ),
         ):
             await run_to_completion(
-                runner, recorder, request("clone-db-fail", f"/new_thread_with_current_context {SOURCE_THREAD} X")
+                runner, recorder, request("clone-db-fail", f"/fork_thread {SOURCE_THREAD} X")
             )
 
         error = terminal_frame(recorder, "clone-db-fail")
@@ -342,7 +375,7 @@ class TestCloneErrorPaths:
             ),
         ):
             await run_to_completion(
-                runner, recorder, request("clone-crash", f"/new_thread_with_current_context {SOURCE_THREAD} X")
+                runner, recorder, request("clone-crash", f"/fork_thread {SOURCE_THREAD} X")
             )
 
         error = terminal_frame(recorder, "clone-crash")
@@ -363,7 +396,7 @@ class TestCloneErrorPaths:
             patch("chibi.interfaces.stdio_runner.clone_thread_messages", clone_mock),
         ):
             await run_to_completion(
-                runner, recorder, request("clone-busy", f"/new_thread_with_current_context {SOURCE_THREAD} X")
+                runner, recorder, request("clone-busy", f"/fork_thread {SOURCE_THREAD} X")
             )
 
         error = terminal_frame(recorder, "clone-busy")
@@ -392,7 +425,7 @@ class TestCloneErrorPaths:
         ):
             await runner._handle_message({"type": "initialize", "protocol_version": 1})
             await runner._handle_message(
-                request("clone-first", f"/new_thread_with_current_context {SOURCE_THREAD} First", thread_id=10)
+                request("clone-first", f"/fork_thread {SOURCE_THREAD} First", thread_id=10)
             )
             for _ in range(200):
                 if SOURCE_THREAD in runner._active_clones:
@@ -401,7 +434,7 @@ class TestCloneErrorPaths:
             assert SOURCE_THREAD in runner._active_clones
 
             await runner._handle_message(
-                request("clone-second", f"/new_thread_with_current_context {SOURCE_THREAD} Second", thread_id=11)
+                request("clone-second", f"/fork_thread {SOURCE_THREAD} Second", thread_id=11)
             )
             for _ in range(200):
                 if any(

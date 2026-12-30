@@ -109,6 +109,20 @@ class LongConversationMemory(ABC, metaclass=SingletonMeta):
         """
         pass
 
+    @abstractmethod
+    async def delete_thread(self, user_id: int, thread_id: int = 0) -> None:
+        """Delete all archived records of a thread.
+
+        A non-zero ``thread_id`` is required: the default thread (0) must
+        never be deleted, so calling without a real thread_id is a no-op
+        (a warning is logged and nothing is deleted).
+
+        Args:
+            user_id: The user ID.
+            thread_id: Thread ID (required; 0 is a no-op).
+        """
+        pass
+
     def _get_collection_name(self, user_id: int, thread_id: int = 0) -> str:
         """Get collection name for user.
 
