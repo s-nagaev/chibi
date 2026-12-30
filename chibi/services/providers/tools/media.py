@@ -35,7 +35,7 @@ from chibi.services.user import generate_image, get_chibi_user, user_has_reached
 from chibi.storage.files import get_file_storage
 
 if TYPE_CHECKING:
-    from chibi.services.providers import ElevenLabs, Minimax, Suno
+    from chibi.services.providers import ElevenLabs, Suno
     from chibi.services.providers.provider import Provider
 
 MAX_REFERENCE_IMAGES = 10
@@ -897,72 +897,5 @@ class GenerateMusicViaElevenLabsTool(ChibiTool):
         provider = RegisteredProviders().get(provider_name="ElevenLabs")
         if not isinstance(provider, ElevenLabs):
             raise ToolException("This function requires ElevenLabs provider to be set.")
-        cls._provider = provider
-        return provider
-
-
-class GenerateMusicViaMinimaxTool(ChibiTool):
-    register = False  # MiniMax music generation endpoint deactivated by vendor; re-enable when available
-    run_in_background_by_default: bool = True
-    allow_model_to_change_background_mode: bool = False
-    definition = ChatCompletionToolParam(
-        type="function",
-        function=FunctionDefinition(
-            name="generate_music_via_minimax",
-            description=(
-                "Generate music via MiniMax Music API and send it to the user as an audio file. "
-                "You won't hear the audio itself, only a message about whether the operation was successful or not."
-            ),
-            parameters={
-                "type": "object",
-                "properties": {
-                    "prompt": {
-                        "type": "string",
-                        "description": "Description of the music to generate. English recommended.",
-                    },
-                },
-                "required": ["prompt"],
-            },
-        ),
-    )
-    name = "generate_music_via_minimax"
-    _provider: Optional["Minimax"] = None
-
-    @classmethod
-    async def function(
-        cls,
-        prompt: str,
-        **kwargs: Unpack[AdditionalOptions],
-    ) -> dict[str, Any]:
-        interface = cls.get_interface(kwargs=kwargs)
-        logger.log("TOOL", f"Generating music via MiniMax. Prompt: {prompt}")
-
-        audio = await cls._get_provider().generate_music(prompt=prompt)
-
-        title = f"{prompt[:15]}..."
-        return await deliver_or_store_media(
-            interface,
-            deliver=lambda: interface.send_audio(
-                audio=audio,
-                title=title,
-                performer=f"{telegram_settings.bot_name} AI via MiniMax",
-                filename=f"{title.replace(' ', '_')}.mp3",
-            ),
-            data=audio,
-            filename=f"{title.replace(' ', '_')}.mp3",
-            mime_type="audio/mpeg",
-            kind="audio",
-            detail="Music was successfully generated and sent to user",
-        )
-
-    @classmethod
-    def _get_provider(cls) -> "Minimax":
-        from chibi.services.providers import Minimax, RegisteredProviders
-
-        if cls._provider:
-            return cls._provider
-        provider = RegisteredProviders().get(provider_name="Minimax")
-        if not isinstance(provider, Minimax):
-            raise ToolException("This function requires Minimax provider to be set.")
         cls._provider = provider
         return provider

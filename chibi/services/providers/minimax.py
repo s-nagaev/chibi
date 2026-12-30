@@ -23,8 +23,8 @@ class Minimax(AnthropicFriendlyProvider):
 
     name = "Minimax"
     base_url = "https://api.minimax.io/anthropic"
-    default_model = "MiniMax-M3"
-    default_moderation_model = "MiniMax-M3"
+    default_model = "MiniMax-M3.1-Flash"
+    default_moderation_model = "MiniMax-M3.1-Flash"
 
     base_tts_url = "https://api.minimax.io/v1/"
     base_video_url = "https://api.minimax.io/v2/"
@@ -32,7 +32,6 @@ class Minimax(AnthropicFriendlyProvider):
     default_tts_voice = "Korean_HaughtyLady"
     default_image_model = "image-01"
     default_video_model = "MiniMax-H3"
-    default_music_model = "music-3.0"
 
     def __init__(self, token: str) -> None:
         self._client: AsyncClient | None = None
@@ -79,7 +78,7 @@ class Minimax(AnthropicFriendlyProvider):
         if not models:
             # Get models endpoint sometimes returns empty list, so we need a hacky fallback here
             supported_models = [
-                "MiniMax-M3",
+                "MiniMax-M3.1-Flash",
                 "MiniMax-M2.7",
                 "MiniMax-M2.7-highspeed",
                 "MiniMax-M2.5",
@@ -120,22 +119,6 @@ class Minimax(AnthropicFriendlyProvider):
         except Exception as e:
             logger.error(f"Failed to get available models for provider {self.name} due to exception: {e}")
             return bytes()
-        response_data = response.json()["data"]
-        return bytes.fromhex(response_data["audio"])
-
-    async def generate_music(self, prompt: str, model: str | None = None) -> bytes:
-        model = model or self.default_music_model
-
-        logger.info(f"Generating music with model {model}...")
-
-        url = f"{self.base_tts_url}music_generation"
-
-        data = {
-            "model": model,
-            "prompt": prompt,
-            "is_instrumental": True,
-        }
-        response = await self._request(method="POST", url=url, data=data)
         response_data = response.json()["data"]
         return bytes.fromhex(response_data["audio"])
 
