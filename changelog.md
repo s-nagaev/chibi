@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.23.0] - 2026-12-30
 
 ### Added
 - **Anthropic-compatible providers can show their thinking.** The `ANTHROPIC_THINKING_BUDGET` setting requests thinking blocks from those providers, and thinking is on by default with a 10000-token budget: the thoughts are logged and delivered to clients the same way the thoughts of the other providers already are, and the budget is kept within the model's output limit. Set `ANTHROPIC_THINKING_BUDGET=0` to disable thinking.
@@ -43,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Delegating a task reports a clear error when no models are available at all.** When every provider key is missing or invalid, the agent receives an agent-directed message telling it to ask the user to check that at least one provider API key is configured and valid, instead of an internal error.
 - **Forked threads without a name no longer overwrite the client-side title with digits.** Cloning a thread without an explicit name no longer stores the numeric wire id as the thread name, so the first-request sync keeps the title the client set.
 - **A finished background result is delivered to the user instead of being silently swallowed.** The wake prompt of a background tool result now states that the result is unseen by the user, that a silent acknowledgement is legitimate only while other background tasks are still running, and that otherwise the result must be delivered with a concise summary. The system prompt carries the same rule in its delivery procedure, so a background report that carries the only answer of the turn reaches the user instead of ending the turn in silence.
+- **Nano Banana image models are recognized as image-capable on the Gemini provider.** The image-model check only matched names containing `image`, so the default `gemini-nano-banana-2.1` was listed without image generation even though it generates images; a name containing `banana` now counts as an image model too.
 
 ## [1.22.0] - 2026-11-23
 

@@ -1149,7 +1149,7 @@ class Gemini(RestApiFriendlyProvider):
 
     @classmethod
     def is_image_ready_model(cls, model_name: str) -> bool:
-        return "image" in model_name
+        return "image" in model_name or "banana" in model_name
 
     @classmethod
     def supports_image_input(cls, model: str) -> bool:
