@@ -173,6 +173,15 @@ class GPTSettings(BaseSettings):
         ),
     )
 
+    terminal_auto_background_after_seconds: float = Field(
+        default=5.0,
+        description=(
+            "Seconds a terminal command started by the master agent may run before the call is detached "
+            "into a background task: the model is answered immediately and the command result is delivered "
+            "to the user when it finishes. Applies to run_command_in_terminal calls that were not asked to "
+            "run in the background, and never to sub-agent calls. 0 disables detaching."
+        ),
+    )
     filesystem_access: bool = Field(default=False)
     allow_delegation: bool = Field(default=True)
     force_terminal_tool_choice: bool = Field(

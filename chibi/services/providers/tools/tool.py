@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any, Callable, Coroutine, ParamSpec, TypeVar, cast
 
@@ -11,7 +12,7 @@ from chibi.interfaces.interface import UserInterface
 from chibi.services.events.tool_events import tool_event_tracker
 from chibi.services.providers.tools.exceptions import LoopDetectedException, NoUserInterfaceProvidedException
 from chibi.services.providers.tools.schemas import ToolResponseSchema
-from chibi.services.providers.tools.utils import AdditionalOptions, CallTracker
+from chibi.services.providers.tools.utils import AdditionalOptions, CallTracker, delivers_to_user
 from chibi.services.providers.utils import escape_and_truncate
 from chibi.services.task_manager import task_manager
 
@@ -23,6 +24,14 @@ RegisteredFunctionsMap = dict[str, ToolFunction]
 ToolsDefinitionMap = dict[str, ChatCompletionToolParam]
 
 SUBAGENT_NAME_MAX_CHARS = 80
+
+BACKGROUND_RUNNING_STATUS = "tool is running in background"
+BACKGROUND_RUNNING_RESULT = "in progress"
+BACKGROUND_RUNNING_DETAILS = "you'll receive the result when it ready"
+AUTO_BACKGROUND_REFUSED_RESULT = (
+    "The call outlived the auto-background threshold, but the bot is shutting down "
+    "and cannot accept new background tasks, so the call was cancelled."
+)
 
 _TOOL_EVENT_CONTEXT_KEYS: frozenset[str] = frozenset(
     {
@@ -90,6 +99,32 @@ def _tool_event_preview(response: ToolResponseSchema) -> str:
     return json.dumps(response.result, ensure_ascii=False, default=str)
 
 
+class _AutoBackgroundCall:
+    """State shared by the auto-background race and the raced tool call.
+
+    The raced call decides what to do with its result only once the result
+    exists: a call that finished inside the threshold stays foreground and
+    delivers nothing, a call that outlived it has already been handed to the
+    task manager and must deliver its result through the interface and close
+    the ``tool_event`` lifecycle.
+
+    Attributes:
+        thread_id: Session thread the call runs on, for ``tool_event`` frames.
+        subagent_name: Subagent name carried on the frames, if any.
+        emit_frames: Whether the start frame was emitted for this call, so the
+            matching end frame is emitted exactly once, or not at all.
+        detached: Set by the race when the threshold fired, telling the raced
+            call that it now runs as a background task.
+    """
+
+    def __init__(self, thread_id: int, subagent_name: str | None, emit_frames: bool) -> None:
+        """Initialize the state of one raced call."""
+        self.thread_id = thread_id
+        self.subagent_name = subagent_name
+        self.emit_frames = emit_frames
+        self.detached = False
+
+
 class ChibiTool:
     register: bool
     definition: ChatCompletionToolParam
@@ -98,6 +133,7 @@ class ChibiTool:
     allow_model_to_change_background_mode: bool = True
     loop_warning: int = 5
     loop_break: int = 7
+    auto_background_after: float | None = None
 
     @classmethod
     def add_global_params(cls) -> dict[str, Any]:
@@ -252,6 +288,195 @@ class ChibiTool:
         return response
 
     @classmethod
+    def _auto_background_threshold(cls) -> float | None:
+        """Return the seconds a call of this tool may run before it detaches.
+
+        The ``auto_background_after`` class attribute is the static variant. A
+        tool whose threshold is operator-configurable overrides this method to
+        read the live setting, so a changed setting applies to the next call.
+
+        Returns:
+            The threshold in seconds, or None when the tool never auto-detaches.
+        """
+        return cls.auto_background_after
+
+    @classmethod
+    def _auto_background_threshold_for(cls, interface: Any) -> float | None:
+        """Return the threshold that applies to a call under this interface.
+
+        A call is eligible only when its interface may deliver to the user: a
+        detached sub-agent interface resolves its calls inside the delegation,
+        so detaching one would deliver the result nowhere.
+
+        Args:
+            interface: The interface the call runs under, or None.
+
+        Returns:
+            The threshold in seconds, or None when the call stays synchronous.
+        """
+        if interface is None or not delivers_to_user(interface):
+            return None
+        threshold = cls._auto_background_threshold()
+        if threshold is None or threshold <= 0:
+            return None
+        return threshold
+
+    @classmethod
+    def _background_response(cls) -> ToolResponseSchema:
+        """Build the response that reports a detached run to the model.
+
+        Returns:
+            The background response, identical for every detach path.
+        """
+        return ToolResponseSchema(
+            tool_name=cls.name,
+            status=BACKGROUND_RUNNING_STATUS,
+            result=BACKGROUND_RUNNING_RESULT,
+            additional_details=BACKGROUND_RUNNING_DETAILS,
+        )
+
+    @classmethod
+    async def _run_auto_background(
+        cls, args: tuple[Any, ...], kwargs: dict[str, Any], threshold: float
+    ) -> ToolResponseSchema:
+        """Run a tool call that detaches into the background past the threshold.
+
+        The call runs as a task that is awaited for at most ``threshold``
+        seconds. A call that finishes in time is an ordinary foreground call:
+        the model receives its result and nothing is delivered. A call still
+        running at the threshold is handed over to the task manager, the model
+        is answered with the background response immediately, and the handed
+        over task delivers the real result when it completes.
+
+        Args:
+            args: Positional arguments forwarded to the tool function.
+            kwargs: Keyword arguments forwarded to the tool function.
+            threshold: Seconds the call may run before it is detached.
+
+        Returns:
+            The foreground tool response, the background response, or an error
+            response when the task manager refuses the handover.
+        """
+        interface: UserInterface = kwargs["interface"]
+        emit_frames = tool_event_tracker.enabled and not getattr(interface, "is_closed", False)
+        call = _AutoBackgroundCall(
+            thread_id=interface.thread_id,
+            subagent_name=_tool_event_subagent_name(kwargs),
+            emit_frames=emit_frames,
+        )
+        if emit_frames:
+            await tool_event_tracker.tool_started(
+                call.thread_id, cls.name, _tool_event_args(kwargs), subagent_name=call.subagent_name
+            )
+        work: asyncio.Task[ToolResponseSchema] = asyncio.create_task(cls._run_raced_call(args, kwargs, call))
+        done, _pending = await asyncio.wait({work}, timeout=threshold)
+        if work in done:
+            response = work.result()
+            if emit_frames:
+                await tool_event_tracker.tool_finished(
+                    call.thread_id,
+                    cls.name,
+                    response.status == "ok",
+                    _tool_event_preview(response),
+                    subagent_name=call.subagent_name,
+                )
+            return response
+        call.detached = True
+        return await cls._hand_over_to_task_manager(work, kwargs, call)
+
+    @classmethod
+    async def _run_raced_call(
+        cls, args: tuple[Any, ...], kwargs: dict[str, Any], call: _AutoBackgroundCall
+    ) -> ToolResponseSchema:
+        """Resolve the tool call, delivering the result when the call detached.
+
+        This coroutine is the one raced against the threshold and, when the
+        threshold fires, the one the task manager adopts, so the very task that
+        produces the result also delivers it. Delivery cannot be decided up
+        front because the result does not exist yet while the race runs.
+
+        Args:
+            args: Positional arguments forwarded to the tool function.
+            kwargs: Keyword arguments forwarded to the tool function.
+            call: State of the raced call.
+
+        Returns:
+            The resolved tool response.
+        """
+        response = await cls._get_tool_call_result(*args, **kwargs)
+        if call.detached:
+            await cls._deliver_detached_response(response, kwargs, call)
+        return response
+
+    @classmethod
+    async def _deliver_detached_response(
+        cls, response: ToolResponseSchema, kwargs: dict[str, Any], call: _AutoBackgroundCall
+    ) -> None:
+        """Deliver a detached call's result and close its tool event lifecycle.
+
+        Args:
+            response: The resolved tool response to deliver.
+            kwargs: The tool invocation payload, carrying the interface the
+                delivery goes through.
+            call: State of the raced call, carrying its frame targets.
+
+        Raises:
+            Exception: Whatever the delivery raises, so the task manager logs
+                the failed background run.
+        """
+        from chibi.services.bot import handle_tool_response  # Circular import avoidance
+
+        interface: UserInterface = kwargs["interface"]
+        try:
+            await handle_tool_response(tool_response=response, interface=interface)
+        except Exception as exc:
+            if call.emit_frames:
+                await tool_event_tracker.tool_finished(
+                    call.thread_id, cls.name, False, str(exc), subagent_name=call.subagent_name
+                )
+            raise
+        if call.emit_frames:
+            await tool_event_tracker.tool_finished(
+                call.thread_id,
+                cls.name,
+                response.status == "ok",
+                _tool_event_preview(response),
+                subagent_name=call.subagent_name,
+            )
+
+    @classmethod
+    async def _hand_over_to_task_manager(
+        cls, work: asyncio.Task[ToolResponseSchema], kwargs: dict[str, Any], call: _AutoBackgroundCall
+    ) -> ToolResponseSchema:
+        """Hand a call that outlived the threshold to the task manager.
+
+        The task that already runs the call is adopted as-is, so cancelling or
+        shutting down through the task manager reaches the work itself. A
+        refused handover (the task manager shutting down) cancels the task and
+        answers with an error, never with a background status the model would
+        wait on forever.
+
+        Args:
+            work: The task already running the tool call.
+            kwargs: Keyword arguments forwarded to the tool function.
+            call: State of the raced call, carrying its frame targets.
+
+        Returns:
+            The background response the model receives immediately, or the
+            error response when the handover was refused.
+        """
+        task = task_manager.run_task(coro=work, user_id=kwargs.get("user_id", -1), thread_id=call.thread_id)
+        if task is not None:
+            return cls._background_response()
+        work.cancel()
+        await asyncio.gather(work, return_exceptions=True)
+        if call.emit_frames:
+            await tool_event_tracker.tool_finished(
+                call.thread_id, cls.name, False, AUTO_BACKGROUND_REFUSED_RESULT, subagent_name=call.subagent_name
+            )
+        return ToolResponseSchema(tool_name=cls.name, status="error", result=AUTO_BACKGROUND_REFUSED_RESULT)
+
+    @classmethod
     async def tool(cls, *args, run_in_background: bool | None = None, **kwargs: Any) -> ToolResponseSchema:
         interface = kwargs.get("interface")
         if run_in_background is None:
@@ -298,6 +523,9 @@ class ChibiTool:
             )
 
         if not background_run_ready:
+            threshold = cls._auto_background_threshold_for(interface)
+            if threshold is not None:
+                return await cls._run_auto_background(args, kwargs, threshold)
             return await cls._run_foreground(args, kwargs)
 
         # background_run_ready guarantees a truthy interface on this branch.
@@ -314,12 +542,7 @@ class ChibiTool:
             coro = cls._finish_background_with_event(coro, thread_id, subagent_name)
         user_id = kwargs.get("user_id", -1)
         task_manager.run_task(coro=coro, user_id=user_id, thread_id=thread_id)
-        return ToolResponseSchema(
-            tool_name=cls.name,
-            status="tool is running in background",
-            result="in progress",
-            additional_details="you'll receive the result when it ready",
-        )
+        return cls._background_response()
 
     @classmethod
     async def function(cls, *args: Any, **kwargs: Any) -> dict[str, Any]:

@@ -231,6 +231,10 @@ FILESYSTEM_ACCESS=false
 # Allow AI agent to delegate tasks to sub-agents (default: true)
 ALLOW_DELEGATION=true
 
+# Seconds a terminal command of the master agent may run before the call is
+# detached into a background task; 0 disables detaching (default: 5.0)
+TERMINAL_AUTO_BACKGROUND_AFTER_SECONDS=5.0
+
 # Timeout in seconds for delegated sub-agent tasks (default: None — no timeout)
 #DELEGATE_TASK_TIMEOUT=600
 
