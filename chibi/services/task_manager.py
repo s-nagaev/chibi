@@ -42,30 +42,55 @@ class BackgroundTaskManager(metaclass=SingletonMeta):
         return f"{user_id}-{thread_id}"
 
     def run_task(
-        self, coro: Coroutine[Any, Any, Any], user_id: int, thread_id: int = 0, timeout: float | None = None
+        self,
+        coro: Coroutine[Any, Any, Any] | asyncio.Task[Any],
+        user_id: int,
+        thread_id: int = 0,
+        timeout: float | None = None,
     ) -> asyncio.Task | None:
-        """Schedule a coroutine to run in the background.
+        """Schedule a coroutine or an already running task in the background.
+
+        A coroutine is wrapped into a task here. A task that is still running
+        is adopted as-is, which is what the tool auto-background handover
+        needs: the work started as a task while it raced the detach threshold,
+        and adopting it keeps every supervision path (shutdown, task kill)
+        operating on the very task that does the work.
 
         Args:
-            coro: the coroutine to run
+            coro: the coroutine to run, or the task to adopt
             user_id: the user id to link the task with
             thread_id: the thread id to link the task with
             timeout: optional timeout in seconds. If the task doesn't complete
-                     within this time, it will be cancelled with TimeoutError
+                     within this time, it will be cancelled with TimeoutError.
+                     Applies to a coroutine only: an adopted task keeps the
+                     supervision its creator gave it.
+
+        Returns:
+            The scheduled task, or None when the task manager is shutting down
+            and refuses new work (the given coroutine is closed, the given task
+            is cancelled).
         """
         if self._shutting_down:
             logger.warning("Task manager is shutting down, refusing new task")
-            coro.close()
+            if isinstance(coro, asyncio.Task):
+                coro.cancel()
+            else:
+                coro.close()
             return None
 
         task_id = self._get_task_id(user_id=user_id, thread_id=thread_id)
-        task_name = getattr(coro, "__name__", str(coro))
 
-        # Wrap with timeout if specified
-        if timeout is not None:
-            coro = self._wrap_with_timeout(coro, timeout)
+        if isinstance(coro, asyncio.Task):
+            task_name = coro.get_name()
+            task = coro
+        else:
+            task_name = getattr(coro, "__name__", str(coro))
+            # Wrap with timeout if specified
+            if timeout is not None:
+                coro = self._wrap_with_timeout(coro, timeout)
+            task = asyncio.create_task(coro)
+
         logger.info(f"Starting background task {task_name} for user {user_id}...")
-        task = asyncio.create_task(coro)
         if self._tasks.get(task_id):
             self._tasks[task_id].add(task)
         else:

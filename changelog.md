@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.23.2] - 2026-12-31
+
+### Added
+- **A long terminal command of the master agent detaches into the background.** When `run_command_in_terminal` runs longer than `TERMINAL_AUTO_BACKGROUND_AFTER_SECONDS` (5 seconds by default) and the model did not ask for a background run, the model is answered at once with the in-progress result, and the command keeps running as a background task that delivers its output to the conversation when it finishes. Sub-agents keep synchronous terminal calls, and the command timeout still applies inside the detached task.
+
+### Changed
+- **The terminal tool description tells the model about the detach.** The tool description and the `run_in_background` parameter description name the configured threshold, so the model knows a slow command does not block the turn.
+
 ## [1.23.1] - 2026-12-30
 
 ### Fixed

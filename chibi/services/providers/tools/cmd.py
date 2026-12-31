@@ -78,13 +78,72 @@ def _build_shell_description() -> str:
     return f"Run command in the {shell} shell{location}. {tail}"
 
 
+def _format_threshold_seconds(seconds: float) -> str:
+    """Render a duration for the model-facing descriptions.
+
+    Args:
+        seconds: The configured auto-background threshold in seconds.
+
+    Returns:
+        The number as a compact string: whole seconds carry no decimal part,
+        fractional seconds are rendered as configured.
+    """
+    return f"{seconds:g}"
+
+
+def _build_auto_background_hint() -> str:
+    """Compose the sentence that tells the model a long command detaches.
+
+    The threshold is the configured one, so the text follows the setting
+    rather than a literal value.
+
+    Returns:
+        The sentence appended to the tool description, or an empty string when
+        the configured threshold disables detaching.
+    """
+    threshold = gpt_settings.terminal_auto_background_after_seconds
+    if threshold <= 0:
+        return ""
+    seconds = _format_threshold_seconds(threshold)
+    return (
+        f" A call that runs longer than {seconds} seconds is detached into a background task: "
+        "you are answered immediately and the command result is delivered to you when it finishes."
+    )
+
+
+def _build_tool_description() -> str:
+    """Compose the full ``run_command_in_terminal`` description.
+
+    Returns:
+        The shell description followed by the auto-background sentence.
+    """
+    return f"{_build_shell_description()}{_build_auto_background_hint()}"
+
+
+def _build_background_param_description() -> str:
+    """Compose the ``run_in_background`` parameter description for this tool.
+
+    Returns:
+        The parameter description, naming the configured detach threshold when
+        detaching is enabled.
+    """
+    base = (
+        "Execute the command in background: you are answered immediately and the result is delivered when it finishes."
+    )
+    threshold = gpt_settings.terminal_auto_background_after_seconds
+    if threshold <= 0:
+        return base
+    seconds = _format_threshold_seconds(threshold)
+    return f"{base} Use it for commands expected to run longer than {seconds} seconds."
+
+
 class RunCommandInTerminalTool(ChibiTool):
     register = gpt_settings.filesystem_access
     definition = ChatCompletionToolParam(
         type="function",
         function=FunctionDefinition(
             name="run_command_in_terminal",
-            description=_build_shell_description(),
+            description=_build_tool_description(),
             parameters={
                 "type": "object",
                 "properties": {
@@ -108,6 +167,36 @@ class RunCommandInTerminalTool(ChibiTool):
         ),
     )
     name = "run_command_in_terminal"
+
+    @classmethod
+    def add_global_params(cls) -> dict[str, Any]:
+        """Extend the shared background parameter with the detach wording.
+
+        Returns:
+            The global parameters with the ``run_in_background`` description
+            replaced by one that names the configured detach threshold.
+        """
+        params: dict[str, Any] = super().add_global_params()
+        params["run_in_background"]["description"] = _build_background_param_description()
+        return params
+
+    @classmethod
+    def _auto_background_threshold(cls) -> float | None:
+        """Return the seconds a master call may run before it detaches.
+
+        The class attribute wins when it is set, so a test or a deployment can
+        pin the threshold on the tool itself; otherwise the setting is read on
+        every call, so a changed setting applies to the very next command.
+
+        Returns:
+            The threshold in seconds, or None when detaching is disabled.
+        """
+        if cls.auto_background_after is not None:
+            return cls.auto_background_after
+        threshold = gpt_settings.terminal_auto_background_after_seconds
+        if threshold <= 0:
+            return None
+        return threshold
 
     @classmethod
     async def function(

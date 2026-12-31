@@ -144,6 +144,41 @@ async def test_shutdown_timeout_cancels_tasks(manager):
 
 
 @pytest.mark.asyncio
+async def test_run_task_adopts_an_existing_task(manager):
+    async def dummy_task():
+        await asyncio.sleep(0.05)
+        return "done"
+
+    task = asyncio.create_task(dummy_task())
+
+    adopted = manager.run_task(task, user_id=7, thread_id=3)
+
+    assert adopted is task
+    assert manager._tasks["7-3"] == {task}
+    assert manager._task_to_user_id[task] == "7-3"
+    assert await task == "done"
+
+    await asyncio.sleep(0.01)
+
+    assert manager._tasks["7-3"] == set()
+
+
+@pytest.mark.asyncio
+async def test_run_task_cancels_an_adopted_task_while_shutting_down(manager):
+    async def dummy_task():
+        await asyncio.sleep(5)
+
+    task = asyncio.create_task(dummy_task())
+    await asyncio.sleep(0)
+    manager._shutting_down = True
+
+    assert manager.run_task(task, user_id=7, thread_id=3) is None
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+@pytest.mark.asyncio
 async def test_singleton_behavior():
     m1 = BackgroundTaskManager()
     m1._shutting_down = False
