@@ -803,7 +803,13 @@ class StdioRunner:
             await asyncio.gather(*list(self._subagent_emissions), return_exceptions=True)
 
     async def tool_started(
-        self, thread_id: int, name: str, args: dict[str, Any], subagent_name: str | None = None
+        self,
+        thread_id: int,
+        name: str,
+        args: dict[str, Any],
+        tool_call_id: str,
+        subagent_name: str | None = None,
+        subagent_id: str | None = None,
     ) -> None:
         """Write one ``tool_event`` start frame for the active request on a thread.
 
@@ -816,15 +822,22 @@ class StdioRunner:
         from continuation turns still correlate to the parent request. Only
         a thread that never ran a request in this session resolves to
         nothing and is dropped. The args payload is bounded
-        by :func:`_cap_tool_args`. The optional ``subagent_name`` travels on
-        the frame as a string-or-null field. On a write failure the frame is
+        by :func:`_cap_tool_args`. The ``tool_call_id`` is the caller-minted
+        pairing key echoed verbatim on the matching end frame. The optional
+        ``subagent_name`` and ``subagent_id`` travel on the frame as
+        string-or-null fields; ``subagent_id`` is non-null only for calls
+        issued inside a subagent instance. On a write failure the frame is
         logged and dropped, mirroring the background message policy.
 
         Args:
             thread_id: Thread whose active request owns the tool call.
             name: The tool name being invoked.
             args: The tool arguments, as supplied by the model.
+            tool_call_id: Stable identifier of this tool call, echoed on the
+                matching end frame.
             subagent_name: Optional human-readable subagent name.
+            subagent_id: Optional identifier of the subagent instance the
+                call was issued inside.
         """
         if not self._tool_events_enabled:
             return
@@ -840,7 +853,9 @@ class StdioRunner:
             "phase": "start",
             "name": name,
             "args": _cap_tool_args(args),
+            "tool_call_id": tool_call_id,
             "subagent_name": subagent_name,
+            "subagent_id": subagent_id,
         }
         try:
             await self._write(frame)
@@ -853,7 +868,9 @@ class StdioRunner:
         name: str,
         ok: bool,
         result_preview: str | None,
+        tool_call_id: str,
         subagent_name: str | None = None,
+        subagent_id: str | None = None,
     ) -> None:
         """Write one ``tool_event`` end frame for the active request on a thread.
 
@@ -862,16 +879,22 @@ class StdioRunner:
         for post-settle continuation turns. A call on a thread that never ran
         a request in this session is dropped. The result preview is truncated
         to :data:`TOOL_EVENT_RESULT_PREVIEW_MAX_CHARS`; it is omitted only when
-        there is no result to preview. The optional ``subagent_name`` travels
-        on the frame as a string-or-null field. On a write failure the frame
-        is logged and dropped.
+        there is no result to preview. The ``tool_call_id`` is the same value
+        the matching start frame carried, so a client pairs start and end by
+        id. The optional ``subagent_name`` and ``subagent_id`` travel on the
+        frame as string-or-null fields. On a write failure the frame is
+        logged and dropped.
 
         Args:
             thread_id: Thread whose active request owns the tool call.
             name: The tool name that finished.
             ok: Whether the tool reported a successful result.
             result_preview: A textual preview of the tool result, if any.
+            tool_call_id: Stable identifier of this tool call, the same value
+                the matching start frame carried.
             subagent_name: Optional human-readable subagent name.
+            subagent_id: Optional identifier of the subagent instance the
+                call was issued inside.
         """
         if not self._tool_events_enabled:
             return
@@ -887,7 +910,9 @@ class StdioRunner:
             "phase": "end",
             "name": name,
             "ok": ok,
+            "tool_call_id": tool_call_id,
             "subagent_name": subagent_name,
+            "subagent_id": subagent_id,
         }
         preview = _cap_result_preview(result_preview)
         if preview is not None:

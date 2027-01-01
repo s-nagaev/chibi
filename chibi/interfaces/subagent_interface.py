@@ -39,7 +39,7 @@ class SubagentInterface(UserInterface):
     delivers_to_user: bool = False
     uses_uploaded_file_storage: bool = False
 
-    def __init__(self, user_id: int, storage_id: int, thread_id: int = 0) -> None:
+    def __init__(self, user_id: int, storage_id: int, thread_id: int = 0, subagent_id: str | None = None) -> None:
         """Initialize the interface from the parent session identity.
 
         Args:
@@ -48,10 +48,15 @@ class SubagentInterface(UserInterface):
                 storage owner so produced files land where the parent (and
                 desktop clients via ``get_attachments``) can reach them.
             thread_id: Parent session thread the media belongs to.
+            subagent_id: Identifier of the delegated subagent instance. The
+                provider layer copies it onto every tool payload the subagent
+                issues, so tool_event frames emitted inside the subagent can
+                be attributed to it.
         """
         self._user_id = user_id
         self._storage_id = storage_id
         self._thread_id = thread_id
+        self.subagent_id = subagent_id
 
     @property
     def chat_id(self) -> str | int:

@@ -4,9 +4,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.23.2] - 2026-12-31
+## [1.23.3] - 2027-01-01
 
 ### Added
+- **IDE clients can pair tool events by id and attribute subagent tool calls.** Every `tool_event` frame now carries a stable `tool_call_id` (minted on the `start` frame and echoed verbatim on the matching `end` frame) and a nullable `subagent_id` that is set only for tool calls issued inside a subagent instance, using the same id the delegation reports on its `agent_event` frames.
 - **A long terminal command of the master agent detaches into the background.** When `run_command_in_terminal` runs longer than `TERMINAL_AUTO_BACKGROUND_AFTER_SECONDS` (5 seconds by default) and the model did not ask for a background run, the model is answered at once with the in-progress result, and the command keeps running as a background task that delivers its output to the conversation when it finishes. Sub-agents keep synchronous terminal calls, and the command timeout still applies inside the detached task.
 
 ### Changed

@@ -486,9 +486,11 @@ async def test_canonical_tool_events_output() -> None:
         """Emit a deterministic tool-event pair and one id-bearing delegation."""
         interface.response_model = "gpt-example"
         interface.response_provider = "openai"
-        await tool_event_tracker.tool_started(interface.thread_id, "read_file", {"file_path": "/tmp/notes.md"})
+        await tool_event_tracker.tool_started(
+            interface.thread_id, "read_file", {"file_path": "/tmp/notes.md"}, SUBAGENT_ID
+        )
         await tool_event_tracker.tool_finished(
-            interface.thread_id, "read_file", True, "# Notes\n\nThe deploy pipeline runs on tag push."
+            interface.thread_id, "read_file", True, "# Notes\n\nThe deploy pipeline runs on tag push.", SUBAGENT_ID
         )
         subagent_tracker.subagent_started(interface.thread_id, "gpt-example", SUBAGENT_ID)
         await subagent_tracker.drain()

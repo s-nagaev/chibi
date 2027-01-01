@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 from typing import Any, Callable, Coroutine, ParamSpec, TypeVar, cast
+from uuid import uuid4
 
 from loguru import logger
 from openai.types.chat import ChatCompletionToolParam
@@ -43,6 +44,7 @@ _TOOL_EVENT_CONTEXT_KEYS: frozenset[str] = frozenset(
         "caller_thread_id",
         "telegram_context",
         "telegram_update",
+        "caller_subagent_id",
     }
 )
 
@@ -85,6 +87,41 @@ def _tool_event_subagent_name(kwargs: dict[str, Any]) -> str | None:
     return normalized or None
 
 
+def _tool_event_subagent_id(kwargs: dict[str, Any]) -> str | None:
+    """Return the ``subagent_id`` attribution for a ``tool_event`` frame.
+
+    The provider layer injects the id of the delegating subagent instance
+    into every tool payload it issues under the ``caller_subagent_id`` key
+    (the ``caller_*`` prefix keeps it apart from any model-supplied tool
+    argument), so a call made inside a subagent resolves to that id and a
+    parent-level call resolves to ``None``. A non-string or blank value is
+    dropped so only a real id reaches the wire.
+
+    Args:
+        kwargs: The full tool-invocation payload.
+
+    Returns:
+        The trimmed subagent id, or None when the call is parent-level.
+    """
+    value = kwargs.get("caller_subagent_id")
+    if not isinstance(value, str):
+        return None
+    return value.strip() or None
+
+
+def _new_tool_call_id() -> str:
+    """Mint a fresh stable identifier for one tool call.
+
+    The id is generated when the start frame is produced and echoed verbatim
+    on the matching end frame, so a client pairs the two deterministically
+    instead of matching by name.
+
+    Returns:
+        A unique hex string identifying one tool call.
+    """
+    return uuid4().hex
+
+
 def _tool_event_preview(response: ToolResponseSchema) -> str:
     """Return a textual preview of a tool result for a ``tool_event`` frame.
 
@@ -110,17 +147,28 @@ class _AutoBackgroundCall:
 
     Attributes:
         thread_id: Session thread the call runs on, for ``tool_event`` frames.
+        tool_call_id: Stable identifier of this call, shared by its frames.
         subagent_name: Subagent name carried on the frames, if any.
+        subagent_id: Id of the subagent instance the call runs inside, if any.
         emit_frames: Whether the start frame was emitted for this call, so the
             matching end frame is emitted exactly once, or not at all.
         detached: Set by the race when the threshold fired, telling the raced
             call that it now runs as a background task.
     """
 
-    def __init__(self, thread_id: int, subagent_name: str | None, emit_frames: bool) -> None:
+    def __init__(
+        self,
+        thread_id: int,
+        tool_call_id: str,
+        subagent_name: str | None,
+        subagent_id: str | None,
+        emit_frames: bool,
+    ) -> None:
         """Initialize the state of one raced call."""
         self.thread_id = thread_id
+        self.tool_call_id = tool_call_id
         self.subagent_name = subagent_name
+        self.subagent_id = subagent_id
         self.emit_frames = emit_frames
         self.detached = False
 
@@ -228,16 +276,37 @@ class ChibiTool:
             if thread_id is None:
                 return await cls._get_tool_call_result(*args, **kwargs)
         subagent_name = _tool_event_subagent_name(kwargs)
+        subagent_id = _tool_event_subagent_id(kwargs)
+        tool_call_id = _new_tool_call_id()
         await tool_event_tracker.tool_started(
-            thread_id, cls.name, _tool_event_args(kwargs), subagent_name=subagent_name
+            thread_id,
+            cls.name,
+            _tool_event_args(kwargs),
+            tool_call_id,
+            subagent_name=subagent_name,
+            subagent_id=subagent_id,
         )
         try:
             response = await cls._get_tool_call_result(*args, **kwargs)
         except Exception as exc:
-            await tool_event_tracker.tool_finished(thread_id, cls.name, False, str(exc), subagent_name=subagent_name)
+            await tool_event_tracker.tool_finished(
+                thread_id,
+                cls.name,
+                False,
+                str(exc),
+                tool_call_id,
+                subagent_name=subagent_name,
+                subagent_id=subagent_id,
+            )
             raise
         await tool_event_tracker.tool_finished(
-            thread_id, cls.name, response.status == "ok", _tool_event_preview(response), subagent_name=subagent_name
+            thread_id,
+            cls.name,
+            response.status == "ok",
+            _tool_event_preview(response),
+            tool_call_id,
+            subagent_name=subagent_name,
+            subagent_id=subagent_id,
         )
         return response
 
@@ -246,7 +315,9 @@ class ChibiTool:
         cls,
         coro: Coroutine[Any, Any, ToolResponseSchema],
         thread_id: int,
+        tool_call_id: str,
         subagent_name: str | None = None,
+        subagent_id: str | None = None,
     ) -> ToolResponseSchema:
         """Run a spawned background tool call and emit its ``tool_event`` end frame.
 
@@ -266,8 +337,12 @@ class ChibiTool:
             coro: The background coroutine produced by
                 :meth:`_get_and_send_tool_call_result`.
             thread_id: Session thread the parent request runs on.
+            tool_call_id: Stable identifier of this call, the same value the
+                start frame carried.
             subagent_name: Optional human-readable subagent name carried on
                 the frame.
+            subagent_id: Optional id of the subagent instance the call runs
+                inside.
 
         Returns:
             The resolved tool response, so the wrapped coroutine keeps the
@@ -279,11 +354,25 @@ class ChibiTool:
         try:
             response = await coro
         except Exception as exc:
-            await tool_event_tracker.tool_finished(thread_id, cls.name, False, str(exc), subagent_name=subagent_name)
+            await tool_event_tracker.tool_finished(
+                thread_id,
+                cls.name,
+                False,
+                str(exc),
+                tool_call_id,
+                subagent_name=subagent_name,
+                subagent_id=subagent_id,
+            )
             raise
         ok = response.status == "ok"
         await tool_event_tracker.tool_finished(
-            thread_id, cls.name, ok, None if ok else _tool_event_preview(response), subagent_name=subagent_name
+            thread_id,
+            cls.name,
+            ok,
+            None if ok else _tool_event_preview(response),
+            tool_call_id,
+            subagent_name=subagent_name,
+            subagent_id=subagent_id,
         )
         return response
 
@@ -361,12 +450,19 @@ class ChibiTool:
         emit_frames = tool_event_tracker.enabled and not getattr(interface, "is_closed", False)
         call = _AutoBackgroundCall(
             thread_id=interface.thread_id,
+            tool_call_id=_new_tool_call_id(),
             subagent_name=_tool_event_subagent_name(kwargs),
+            subagent_id=_tool_event_subagent_id(kwargs),
             emit_frames=emit_frames,
         )
         if emit_frames:
             await tool_event_tracker.tool_started(
-                call.thread_id, cls.name, _tool_event_args(kwargs), subagent_name=call.subagent_name
+                call.thread_id,
+                cls.name,
+                _tool_event_args(kwargs),
+                call.tool_call_id,
+                subagent_name=call.subagent_name,
+                subagent_id=call.subagent_id,
             )
         work: asyncio.Task[ToolResponseSchema] = asyncio.create_task(cls._run_raced_call(args, kwargs, call))
         done, _pending = await asyncio.wait({work}, timeout=threshold)
@@ -378,7 +474,9 @@ class ChibiTool:
                     cls.name,
                     response.status == "ok",
                     _tool_event_preview(response),
+                    call.tool_call_id,
                     subagent_name=call.subagent_name,
+                    subagent_id=call.subagent_id,
                 )
             return response
         call.detached = True
@@ -432,7 +530,13 @@ class ChibiTool:
         except Exception as exc:
             if call.emit_frames:
                 await tool_event_tracker.tool_finished(
-                    call.thread_id, cls.name, False, str(exc), subagent_name=call.subagent_name
+                    call.thread_id,
+                    cls.name,
+                    False,
+                    str(exc),
+                    call.tool_call_id,
+                    subagent_name=call.subagent_name,
+                    subagent_id=call.subagent_id,
                 )
             raise
         if call.emit_frames:
@@ -441,7 +545,9 @@ class ChibiTool:
                 cls.name,
                 response.status == "ok",
                 _tool_event_preview(response),
+                call.tool_call_id,
                 subagent_name=call.subagent_name,
+                subagent_id=call.subagent_id,
             )
 
     @classmethod
@@ -472,7 +578,13 @@ class ChibiTool:
         await asyncio.gather(work, return_exceptions=True)
         if call.emit_frames:
             await tool_event_tracker.tool_finished(
-                call.thread_id, cls.name, False, AUTO_BACKGROUND_REFUSED_RESULT, subagent_name=call.subagent_name
+                call.thread_id,
+                cls.name,
+                False,
+                AUTO_BACKGROUND_REFUSED_RESULT,
+                call.tool_call_id,
+                subagent_name=call.subagent_name,
+                subagent_id=call.subagent_id,
             )
         return ToolResponseSchema(tool_name=cls.name, status="error", result=AUTO_BACKGROUND_REFUSED_RESULT)
 
@@ -532,14 +644,23 @@ class ChibiTool:
         thread_id = cast(UserInterface, interface).thread_id
         coro: Coroutine[Any, Any, ToolResponseSchema] = cls._get_and_send_tool_call_result(*args, **kwargs)
         subagent_name = _tool_event_subagent_name(kwargs)
+        subagent_id = _tool_event_subagent_id(kwargs)
         if tool_event_tracker.enabled and not getattr(interface, "is_closed", False):
             # The parent request's id is resolved by the sink while it is
             # still active; after the parent's result frame the retained
             # per-thread slot takes over, so the frames correlate either way.
+            tool_call_id = _new_tool_call_id()
             await tool_event_tracker.tool_started(
-                thread_id, cls.name, _tool_event_args(kwargs), subagent_name=subagent_name
+                thread_id,
+                cls.name,
+                _tool_event_args(kwargs),
+                tool_call_id,
+                subagent_name=subagent_name,
+                subagent_id=subagent_id,
             )
-            coro = cls._finish_background_with_event(coro, thread_id, subagent_name)
+            coro = cls._finish_background_with_event(
+                coro, thread_id, tool_call_id, subagent_name=subagent_name, subagent_id=subagent_id
+            )
         user_id = kwargs.get("user_id", -1)
         task_manager.run_task(coro=coro, user_id=user_id, thread_id=thread_id)
         return cls._background_response()

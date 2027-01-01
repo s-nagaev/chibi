@@ -11,6 +11,7 @@ import httpx
 import pytest
 from loguru import logger
 
+from chibi.interfaces.subagent_interface import SubagentInterface
 from chibi.models import AttachmentMeta, ModelsUnavailableError, User
 from chibi.schemas.app import ChatResponseSchema, ModelChangeSchema, ModeratorsAnswer
 from chibi.services.providers.provider import Provider
@@ -209,6 +210,27 @@ class TestCallFunctionsContextInjection:
 
         assert probe_tool["caller_storage_id"] == 100
         assert probe_tool["caller_thread_id"] == 200
+        assert "caller_subagent_id" not in probe_tool
+
+    @pytest.mark.asyncio
+    async def test_subagent_interface_id_is_injected_into_tool_payload(self, probe_tool: dict[str, Any]) -> None:
+        subagent_interface = SubagentInterface(user_id=100, storage_id=100, thread_id=200, subagent_id="abc123")
+        calls = [ToolCallSchema(tool_name="__test_probe_cwd", args={})]
+
+        await Provider.call_functions(
+            cast(Any, SimpleNamespace()),
+            calls=calls,
+            caller_model="m",
+            caller_provider="p",
+            user_id=100,
+            interface=None,
+            tool_interface=subagent_interface,
+            caller_storage_id=999,
+            caller_thread_id=888,
+        )
+
+        assert probe_tool["caller_thread_id"] == 888
+        assert probe_tool["caller_subagent_id"] == "abc123"
 
 
 class TestSetWorkingDirTool:

@@ -71,7 +71,13 @@ class RecordingSink:
         self.finished: list[dict[str, Any]] = []
 
     async def tool_started(
-        self, thread_id: int, name: str, args: dict[str, Any], subagent_name: str | None = None
+        self,
+        thread_id: int,
+        name: str,
+        args: dict[str, Any],
+        tool_call_id: str,
+        subagent_name: str | None = None,
+        subagent_id: str | None = None,
     ) -> None:
         """Record a start frame.
 
@@ -79,9 +85,20 @@ class RecordingSink:
             thread_id: Session thread of the call.
             name: Tool name.
             args: Model-supplied tool arguments.
+            tool_call_id: Stable id of this tool call.
             subagent_name: Subagent name carried on the frame.
+            subagent_id: Subagent instance id carried on the frame.
         """
-        self.started.append({"thread_id": thread_id, "name": name, "args": args, "subagent_name": subagent_name})
+        self.started.append(
+            {
+                "thread_id": thread_id,
+                "name": name,
+                "args": args,
+                "tool_call_id": tool_call_id,
+                "subagent_name": subagent_name,
+                "subagent_id": subagent_id,
+            }
+        )
 
     async def tool_finished(
         self,
@@ -89,7 +106,9 @@ class RecordingSink:
         name: str,
         ok: bool,
         result_preview: str | None,
+        tool_call_id: str,
         subagent_name: str | None = None,
+        subagent_id: str | None = None,
     ) -> None:
         """Record an end frame.
 
@@ -98,7 +117,9 @@ class RecordingSink:
             name: Tool name.
             ok: Whether the call succeeded.
             result_preview: Preview of the tool result.
+            tool_call_id: Stable id of this tool call.
             subagent_name: Subagent name carried on the frame.
+            subagent_id: Subagent instance id carried on the frame.
         """
         self.finished.append(
             {
@@ -106,7 +127,9 @@ class RecordingSink:
                 "name": name,
                 "ok": ok,
                 "result_preview": result_preview,
+                "tool_call_id": tool_call_id,
                 "subagent_name": subagent_name,
+                "subagent_id": subagent_id,
             }
         )
 
@@ -173,6 +196,10 @@ class TestForegroundStaysSynchronous:
         assert sink.finished[0]["result_preview"] == json.dumps({"slept": 0.0}, ensure_ascii=False)
         assert sink.started[0]["thread_id"] == 7
         assert sink.finished[0]["thread_id"] == 7
+        assert sink.started[0]["tool_call_id"]
+        assert sink.finished[0]["tool_call_id"] == sink.started[0]["tool_call_id"]
+        assert sink.started[0]["subagent_id"] is None
+        assert sink.finished[0]["subagent_id"] is None
 
     @pytest.mark.asyncio
     async def test_no_threshold_configured_keeps_the_plain_foreground_path(self) -> None:
@@ -250,6 +277,7 @@ class TestDetach:
 
         assert [frame["ok"] for frame in sink.finished] == [True]
         assert sink.finished[0]["result_preview"] == json.dumps({"slept": SLOW_DELAY}, ensure_ascii=False)
+        assert sink.finished[0]["tool_call_id"] == sink.started[0]["tool_call_id"]
 
     @pytest.mark.asyncio
     async def test_detached_call_without_an_event_sink_emits_no_frames(self, monkeypatch: pytest.MonkeyPatch) -> None:
