@@ -49,9 +49,12 @@ Foreground tool-call lifecycle events (requires the `capabilities.tool_events` o
 
 A `tool_event` is a correlated, non-terminal frame carrying the request's `request_id` and `phase`:
 `start` carries `name` plus `args` (the model-supplied arguments, size-capped), `end` carries `name`, a boolean
-`ok` and a `result_preview` truncated to at most 2000 characters. Emission is gated on the
-`capabilities.tool_events` opt-in and requires a live request on the thread: background tool runs
-(`run_in_background`) and interface-less (sub-agent-internal) calls emit nothing at all. The args size cap
+`ok` and a `result_preview` truncated to at most 2000 characters. Both frames carry the same `tool_call_id`, a
+non-empty string minted when the start frame is produced and echoed verbatim on the matching end frame, so a
+client pairs start and end by id instead of by name. Both frames also carry `subagent_id`, a string-or-null
+attribution marker: non-null only for tool calls issued inside a subagent instance (the id the delegation
+minted), null for parent-level calls. Emission is gated on the
+`capabilities.tool_events` opt-in and requires a live request on the thread; the args size cap
 replaces an oversized `args` mapping with `{"_truncated": true}` rather than an arbitrary substring.
 
 The opt-in is independent of `subagents`: a client that declares `tool_events` without `subagents` still receives

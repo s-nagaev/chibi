@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -21,7 +22,7 @@ from chibi.interfaces.stdio_runner import (
 )
 from chibi.services.events.subagent_events import subagent_tracker
 from chibi.services.events.tool_events import tool_event_tracker
-from chibi.services.providers.tools.tool import ChibiTool
+from chibi.services.providers.tools.tool import ChibiTool, RegisteredChibiTools
 from chibi.services.providers.tools.utils import CallTracker
 
 READY_FRAME: dict[str, Any] = {
@@ -146,6 +147,18 @@ def tool_events(frames: list[dict[str, Any]]) -> list[dict[str, Any]]:
         The tool_event frames in wire order.
     """
     return [frame for frame in frames if frame.get("type") == "tool_event"]
+
+
+def without_tool_call_id(frames: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return frame copies without the minted ``tool_call_id``.
+
+    Args:
+        frames: Captured ``tool_event`` frames.
+
+    Returns:
+        The frames with the dynamic ``tool_call_id`` key removed.
+    """
+    return [{key: value for key, value in frame.items() if key != "tool_call_id"} for frame in frames]
 
 
 def running_tool_events(thread_id: int = 7) -> SimpleNamespace:
@@ -278,7 +291,8 @@ class TestForegroundEmission:
         result = await EchoTool.tool(value="hello", interface=running_tool_events(7))
 
         assert result.status == "ok"
-        assert tool_events(output) == [
+        frames = tool_events(output)
+        assert without_tool_call_id(frames) == [
             {
                 "type": "tool_event",
                 "request_id": "r1",
@@ -286,6 +300,7 @@ class TestForegroundEmission:
                 "name": "echo_test",
                 "args": {"value": "hello"},
                 "subagent_name": None,
+                "subagent_id": None,
             },
             {
                 "type": "tool_event",
@@ -295,8 +310,11 @@ class TestForegroundEmission:
                 "ok": True,
                 "result_preview": '{"echo": "hello"}',
                 "subagent_name": None,
+                "subagent_id": None,
             },
         ]
+        assert frames[0]["tool_call_id"]
+        assert frames[1]["tool_call_id"] == frames[0]["tool_call_id"]
 
     @pytest.mark.asyncio
     async def test_emits_when_subagents_disabled(self) -> None:
@@ -406,7 +424,7 @@ class TestBackgroundEmission:
 
             assert result.status == "tool is running in background"
             # The start frame is already on the wire before the spawned task runs.
-            assert tool_events(output) == [
+            assert without_tool_call_id(tool_events(output)) == [
                 {
                     "type": "tool_event",
                     "request_id": "r1",
@@ -414,6 +432,7 @@ class TestBackgroundEmission:
                     "name": "echo_test",
                     "args": {"value": "background"},
                     "subagent_name": None,
+                    "subagent_id": None,
                 }
             ]
 
@@ -421,14 +440,18 @@ class TestBackgroundEmission:
 
         frames = tool_events(output)
         assert len(frames) == 2
-        assert frames[1] == {
-            "type": "tool_event",
-            "request_id": "r1",
-            "phase": "end",
-            "name": "echo_test",
-            "ok": True,
-            "subagent_name": None,
-        }
+        assert frames[1]["tool_call_id"] == frames[0]["tool_call_id"]
+        assert without_tool_call_id([frames[1]]) == [
+            {
+                "type": "tool_event",
+                "request_id": "r1",
+                "phase": "end",
+                "name": "echo_test",
+                "ok": True,
+                "subagent_name": None,
+                "subagent_id": None,
+            }
+        ]
 
     @pytest.mark.asyncio
     async def test_background_run_after_end_request_uses_retained_request(self) -> None:
@@ -654,7 +677,8 @@ class TestSubagentEmission:
         )
 
         assert result.status == "ok"
-        assert tool_events(output) == [
+        frames = tool_events(output)
+        assert without_tool_call_id(frames) == [
             {
                 "type": "tool_event",
                 "request_id": "r1",
@@ -662,6 +686,7 @@ class TestSubagentEmission:
                 "name": "echo_test",
                 "args": {"value": "subagent-work"},
                 "subagent_name": None,
+                "subagent_id": None,
             },
             {
                 "type": "tool_event",
@@ -671,8 +696,11 @@ class TestSubagentEmission:
                 "ok": True,
                 "result_preview": '{"echo": "subagent-work"}',
                 "subagent_name": None,
+                "subagent_id": None,
             },
         ]
+        assert frames[0]["tool_call_id"]
+        assert frames[1]["tool_call_id"] == frames[0]["tool_call_id"]
 
     @pytest.mark.asyncio
     async def test_subagent_context_keys_are_stripped_from_args(self) -> None:
@@ -867,6 +895,270 @@ class TestSubagentNameFrame:
             captured.append(coro)
 
         return run_task
+
+
+class TestSubagentAttributionEndToEnd:
+    """SubagentInterface -> Provider.call_functions -> tool_event frame."""
+
+    @pytest.mark.asyncio
+    async def test_subagent_interface_id_reaches_the_frame(self) -> None:
+        """A call dispatched for a subagent instance emits its id as ``subagent_id``."""
+        from chibi.interfaces.subagent_interface import SubagentInterface
+        from chibi.services.providers.provider import Provider
+        from chibi.services.providers.tools.schemas import ToolCallSchema
+
+        instance, output = runner()
+        await instance._handle_message(initialize({"tool_events": True}))
+        instance.begin_request(7, "r1")
+
+        RegisteredChibiTools.tools_map[EchoTool.name] = EchoTool
+        try:
+            subagent_interface = SubagentInterface(user_id=1, storage_id=1, thread_id=7, subagent_id="sa-xyz")
+            await Provider.call_functions(
+                cast(Any, SimpleNamespace()),
+                calls=[ToolCallSchema(tool_name=EchoTool.name, args={"value": "delegated"})],
+                caller_model="m",
+                caller_provider="p",
+                user_id=1,
+                interface=None,
+                tool_interface=subagent_interface,
+                caller_storage_id=1,
+                caller_thread_id=7,
+            )
+        finally:
+            RegisteredChibiTools.tools_map.pop(EchoTool.name, None)
+
+        frames = tool_events(output)
+        assert [frame["phase"] for frame in frames] == ["start", "end"]
+        assert [frame["subagent_id"] for frame in frames] == ["sa-xyz", "sa-xyz"]
+        assert frames[0]["tool_call_id"] == frames[1]["tool_call_id"]
+
+    @pytest.mark.asyncio
+    async def test_parent_call_through_call_functions_has_no_subagent_id(self) -> None:
+        """A top-level call dispatched with a live interface emits a null ``subagent_id``."""
+        from chibi.services.providers.provider import Provider
+        from chibi.services.providers.tools.schemas import ToolCallSchema
+
+        instance, output = runner()
+        await instance._handle_message(initialize({"tool_events": True}))
+        instance.begin_request(7, "r1")
+
+        RegisteredChibiTools.tools_map[EchoTool.name] = EchoTool
+        try:
+            await Provider.call_functions(
+                cast(Any, SimpleNamespace()),
+                calls=[ToolCallSchema(tool_name=EchoTool.name, args={"value": "top"})],
+                caller_model="m",
+                caller_provider="p",
+                user_id=1,
+                interface=cast(Any, SimpleNamespace(thread_id=7, storage_id=1, is_closed=False)),
+                caller_storage_id=1,
+                caller_thread_id=7,
+            )
+        finally:
+            RegisteredChibiTools.tools_map.pop(EchoTool.name, None)
+
+        frames = tool_events(output)
+        assert [frame["subagent_id"] for frame in frames] == [None, None]
+
+
+class TestToolCallIdFrame:
+    """The stable tool-call id: minted on start, echoed verbatim on end."""
+
+    @pytest.mark.asyncio
+    async def test_foreground_pair_shares_one_non_empty_id(self) -> None:
+        """Start and end frames of one call carry the same non-empty id."""
+        instance, output = runner()
+
+        await instance._handle_message(initialize({"tool_events": True}))
+        instance.begin_request(7, "r1")
+
+        await EchoTool.tool(value="paired", interface=running_tool_events(7))
+
+        frames = tool_events(output)
+        assert [frame["phase"] for frame in frames] == ["start", "end"]
+        tool_call_id = frames[0]["tool_call_id"]
+        assert isinstance(tool_call_id, str)
+        assert tool_call_id
+        assert frames[1]["tool_call_id"] == tool_call_id
+
+    @pytest.mark.asyncio
+    async def test_consecutive_calls_get_distinct_ids(self) -> None:
+        """Two sequential calls never share a tool-call id."""
+        instance, output = runner()
+
+        await instance._handle_message(initialize({"tool_events": True}))
+        instance.begin_request(7, "r1")
+
+        await EchoTool.tool(value="first", interface=running_tool_events(7))
+        await EchoTool.tool(value="second", interface=running_tool_events(7))
+
+        frames = tool_events(output)
+        assert len(frames) == 4
+        first_id, second_id = frames[0]["tool_call_id"], frames[2]["tool_call_id"]
+        assert first_id != second_id
+        assert frames[1]["tool_call_id"] == first_id
+        assert frames[3]["tool_call_id"] == second_id
+
+    @pytest.mark.asyncio
+    async def test_failed_call_echoes_the_start_id_on_the_error_end(self) -> None:
+        """A failing call's end frame carries the id its start frame minted."""
+        instance, output = runner()
+
+        await instance._handle_message(initialize({"tool_events": True}))
+        instance.begin_request(7, "r1")
+
+        await ErrorTool.tool(interface=running_tool_events(7))
+
+        frames = tool_events(output)
+        assert [frame["phase"] for frame in frames] == ["start", "end"]
+        assert frames[0]["tool_call_id"]
+        assert frames[1]["tool_call_id"] == frames[0]["tool_call_id"]
+        assert frames[1]["ok"] is False
+
+    @pytest.mark.asyncio
+    async def test_background_pair_shares_one_non_empty_id(self) -> None:
+        """A background run echoes its start-frame id on the completion frame."""
+        instance, output = runner()
+
+        await instance._handle_message(initialize({"tool_events": True}))
+        instance.begin_request(7, "r1")
+
+        captured: list[Any] = []
+        with (
+            patch(
+                "chibi.services.providers.tools.tool.task_manager.run_task",
+                side_effect=TestBackgroundEmission.capture_coro(captured),
+            ),
+            patch("chibi.services.bot.handle_tool_response", new=AsyncMock(return_value=None)),
+        ):
+            await EchoTool.tool(value="bg-id", interface=running_tool_events(7), run_in_background=True)
+            await captured[0]
+
+        frames = tool_events(output)
+        assert [frame["phase"] for frame in frames] == ["start", "end"]
+        assert frames[0]["tool_call_id"]
+        assert frames[1]["tool_call_id"] == frames[0]["tool_call_id"]
+
+    @pytest.mark.asyncio
+    async def test_auto_background_pair_shares_one_non_empty_id(self) -> None:
+        """A detached auto-background call echoes its start-frame id once."""
+        instance, output = runner()
+
+        await instance._handle_message(initialize({"tool_events": True}))
+        instance.begin_request(7, "r1")
+
+        previous_threshold = EchoTool.auto_background_after
+        EchoTool.auto_background_after = 0.01
+        try:
+            with patch("chibi.services.bot.handle_tool_response", new=AsyncMock(return_value=None)):
+                await EchoTool.tool(value="auto-bg", interface=running_tool_events(7))
+                for _ in range(200):
+                    if len(tool_events(output)) == 2:
+                        break
+                    await asyncio.sleep(0.01)
+        finally:
+            EchoTool.auto_background_after = previous_threshold
+
+        frames = tool_events(output)
+        assert [frame["phase"] for frame in frames] == ["start", "end"]
+        assert frames[0]["tool_call_id"]
+        assert frames[1]["tool_call_id"] == frames[0]["tool_call_id"]
+
+
+class TestSubagentAttributionFrame:
+    """``subagent_id`` is set only on frames of calls issued inside a subagent."""
+
+    @pytest.mark.asyncio
+    async def test_parent_level_call_carries_null_subagent_id(self) -> None:
+        """A top-level call has no subagent attribution on either frame."""
+        instance, output = runner()
+
+        await instance._handle_message(initialize({"tool_events": True}))
+        instance.begin_request(7, "r1")
+
+        await EchoTool.tool(value="parent", interface=running_tool_events(7))
+
+        frames = tool_events(output)
+        assert [frame["subagent_id"] for frame in frames] == [None, None]
+
+    @pytest.mark.asyncio
+    async def test_subagent_internal_call_carries_the_subagent_id(self) -> None:
+        """An interface-less call from a subagent payload carries its id on both frames."""
+        instance, output = runner()
+
+        await instance._handle_message(initialize({"tool_events": True}))
+        instance.begin_request(7, "r1")
+
+        await EchoTool.tool(
+            value="nested-work",
+            interface=None,
+            caller_thread_id=7,
+            caller_storage_id=3,
+            caller_subagent_id="abc123",
+        )
+
+        frames = tool_events(output)
+        assert [frame["subagent_id"] for frame in frames] == ["abc123", "abc123"]
+        assert frames[0]["tool_call_id"] == frames[1]["tool_call_id"]
+
+    @pytest.mark.asyncio
+    async def test_subagent_id_is_not_leaked_into_args(self) -> None:
+        """The injected subagent attribution never appears in the frame args."""
+        instance, output = runner()
+
+        await instance._handle_message(initialize({"tool_events": True}))
+        instance.begin_request(7, "r1")
+
+        await EchoTool.tool(
+            value="no-leak",
+            interface=None,
+            caller_thread_id=7,
+            caller_subagent_id="abc123",
+        )
+
+        assert tool_events(output)[0]["args"] == {"value": "no-leak"}
+
+    @pytest.mark.asyncio
+    async def test_blank_subagent_id_resolves_to_null(self) -> None:
+        """A blank attribution value never reaches the frame."""
+        instance, output = runner()
+
+        await instance._handle_message(initialize({"tool_events": True}))
+        instance.begin_request(7, "r1")
+
+        await EchoTool.tool(value="blank-id", interface=None, caller_thread_id=7, caller_subagent_id="   ")
+
+        frames = tool_events(output)
+        assert [frame["subagent_id"] for frame in frames] == [None, None]
+
+    @pytest.mark.asyncio
+    async def test_background_subagent_call_carries_subagent_id(self) -> None:
+        """A background call issued inside a subagent keeps the attribution on both frames."""
+        instance, output = runner()
+
+        await instance._handle_message(initialize({"tool_events": True}))
+        instance.begin_request(7, "r1")
+
+        captured: list[Any] = []
+        with (
+            patch(
+                "chibi.services.providers.tools.tool.task_manager.run_task",
+                side_effect=TestBackgroundEmission.capture_coro(captured),
+            ),
+            patch("chibi.services.bot.handle_tool_response", new=AsyncMock(return_value=None)),
+        ):
+            await EchoTool.tool(
+                value="bg-nested",
+                interface=running_tool_events(7),
+                caller_subagent_id="abc123",
+                run_in_background=True,
+            )
+            await captured[0]
+
+        frames = tool_events(output)
+        assert [frame["subagent_id"] for frame in frames] == ["abc123", "abc123"]
+        assert frames[0]["tool_call_id"] == frames[1]["tool_call_id"]
 
 
 class TestWriteFailureResilience:

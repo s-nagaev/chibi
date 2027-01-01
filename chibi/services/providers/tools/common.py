@@ -182,8 +182,18 @@ class DelegateTool(ChibiTool):
 
         caller_storage_id, caller_thread_id = resolve_session_context(**kwargs)
 
+        # A fresh identifier per subagent instance: the IDE client keys its
+        # subagent rows by it, so two concurrent subagents sharing the same
+        # model label stay distinguishable. It travels on both the started and
+        # the finished event of this delegation, and the interface hands it to
+        # every tool payload the subagent issues so its tool_event frames are
+        # attributed to this instance.
+        subagent_id = uuid4().hex
         subagent_interface = SubagentInterface(
-            user_id=user_id, storage_id=caller_storage_id, thread_id=caller_thread_id
+            user_id=user_id,
+            storage_id=caller_storage_id,
+            thread_id=caller_thread_id,
+            subagent_id=subagent_id,
         )
         coro = get_sub_agent_response(
             user_id=user_id,
@@ -194,11 +204,6 @@ class DelegateTool(ChibiTool):
             caller_thread_id=caller_thread_id,
             tool_interface=subagent_interface,
         )
-        # A fresh identifier per subagent instance: the IDE client keys its
-        # subagent rows by it, so two concurrent subagents sharing the same
-        # model label stay distinguishable. It travels on both the started and
-        # the finished event of this delegation.
-        subagent_id = uuid4().hex
         # Every validation failure above raised before this line, so a
         # failed delegation attempt (bad tool params and the like) is never
         # counted and never emits a started event. The matching finally

@@ -383,3 +383,34 @@ class TestBackgroundDelegationOutlivesRequest:
             ("finished", 0, 2),
         ]
         assert 42 not in instance._subagent_requests
+
+
+class TestDelegatedSubagentAttribution:
+    """The subagent id injected into the subagent tool payload reaches tool_event frames."""
+
+    @pytest.mark.asyncio
+    async def test_subagent_interface_carries_the_emitted_subagent_id(self) -> None:
+        """The mocked subagent runner receives an interface whose id matches the started event."""
+        seen: list[Any] = []
+
+        async def capturing_subagent(**kwargs: Any) -> ChatResponseSchema:
+            seen.append(kwargs["tool_interface"].subagent_id)
+            return ChatResponseSchema(answer="delegated answer", provider="prov", model="gpt-x", usage=None)
+
+        _instance, output = counting_runner()
+
+        with (
+            patch("chibi.services.providers.tools.common.get_sub_agent_response", capturing_subagent),
+            patch("chibi.services.providers.tools.common.get_models_available_to_user", fake_models_available),
+        ):
+            await DelegateTool.function(
+                prompt="do something",
+                provider_and_model="prov/gpt-x",
+                **delegate_kwargs(),
+            )
+            await subagent_tracker.drain()
+
+        started = [event for event in agent_events(output) if event["event"] == "started"]
+        assert len(started) == 1
+        assert seen == [started[0]["id"]]
+        assert isinstance(seen[0], str) and seen[0]

@@ -662,7 +662,11 @@ class Provider(ABC):
         seam (tool offering, terminal interception, turn-end validation,
         streaming) keeps seeing the original ``interface``. Sub-agent requests
         pass a detached identity-only interface here so media tools can resolve
-        identity without gaining a user channel.
+        identity without gaining a user channel. When that interface carries a
+        ``subagent_id``, the id is injected into every tool payload as
+        ``caller_subagent_id`` so the tool_event frames emitted by the call
+        can be attributed to the subagent instance; parent-level calls get no
+        such key.
 
         Args:
             calls: Tool calls requested by the model.
@@ -696,6 +700,9 @@ class Provider(ABC):
             "caller_storage_id": context_storage_id,
             "caller_thread_id": context_thread_id,
         }
+        subagent_id = getattr(tool_interface, "subagent_id", None)
+        if isinstance(subagent_id, str) and subagent_id:
+            tool_context["caller_subagent_id"] = subagent_id
         tool_coroutines = [
             RegisteredChibiTools.call(tool_name=call.tool_name, tools_args=tool_context | call.args) for call in calls
         ]

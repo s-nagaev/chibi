@@ -32,6 +32,12 @@ def test_identity_properties(interface: SubagentInterface) -> None:
     assert "subagent" in interface.user_data
 
 
+def test_subagent_id_is_optional_and_kept() -> None:
+    """The subagent instance id defaults to None and is kept when supplied."""
+    assert SubagentInterface(user_id=1, storage_id=99, thread_id=42).subagent_id is None
+    assert SubagentInterface(user_id=1, storage_id=99, thread_id=42, subagent_id="abc123").subagent_id == "abc123"
+
+
 def test_incoming_message_properties_are_absent(interface: SubagentInterface) -> None:
     """A sub-agent request has no incoming message context."""
     assert interface.attached_document is None
